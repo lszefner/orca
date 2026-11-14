@@ -1,0 +1,88 @@
+name: Fork PR head validation
+run-name: Full gates for PRs 42371, 42372 and 42374 (exact source SHAs)
+
+on:
+  push:
+    branches: [ci/pr-head-validation-20261114]
+    paths: [.github/workflows/fork-pr-head-validation.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: PR ${{ matrix.source.pr }} / ${{ matrix.gate }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        source:
+          - pr: 42371
+            sha: 6237d783defbee5cc59790c71d5a63e666f9ff45
+          - pr: 42372
+            sha: 5c317bb352890b6b4a233ad529f9e8f56fc16415
+          - pr: 42374
+            sha: c40437a465a0cff928542d4314c281dc1addb385
+        gate: [lint, typecheck, test, build]
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_CODE_QUALITY_BASE: 574cea7ee54debf4e6e696f24f122d75124f672c
+      NODE_OPTIONS: --max-old-space-size=4096
+      ROLLDOWN_WORKER_THREADS: '2'
+      RAYON_NUM_THREADS: '2'
+    steps:
+      - name: Checkout exact PR source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.source.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify provenance
+        env:
+          EXPECTED_SHA: ${{ matrix.source.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          git show --no-patch --format=fuller HEAD
+          git merge-base --is-ancestor "$ORCA_CODE_QUALITY_BASE" HEAD
+      - name: Install Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential python3 xvfb libgtk-3-0 libnss3 libgbm1 libasound2t64
+      - name: Set up pinned Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: config/.bun-version
+          no-cache: true
+      - name: Install root dependencies and Node natives
+        uses: ./.github/actions/install-node-dependencies
+        with:
+          node-version: '24.11.1'
+          native-runtime: node
+          cache-pnpm-store: 'false'
+          cache-pnpm-verification: 'false'
+          persist-native-cache: 'false'
+      - name: Install mobile dependencies
+        uses: ./.github/actions/install-mobile-dependencies
+      - name: Run full gate
+        env:
+          GATE: ${{ matrix.gate }}
+        run: |
+          case "$GATE" in
+            lint) pnpm lint --maxWorkers=1 ;;
+            typecheck) pnpm typecheck --compiler=bun --bun-concurrency=1 --bun-threads=2 --checkers=2 ;;
+            test) pnpm test --maxWorkers=2 ;;
+            build) pnpm build ;;
+            *) exit 2 ;;
+          esac
+      - name: Record exact source and result
+        if: always()
+        env:
+          SOURCE_SHA: ${{ matrix.source.sha }}
+          SOURCE_PR: ${{ matrix.source.pr }}
+          GATE: ${{ matrix.gate }}
+          RESULT: ${{ job.status }}
+        run: |
+          printf 'PR %s, source `%s`, gate `%s`: %s\n\n' "$SOURCE_PR" "$SOURCE_SHA" "$GATE" "$RESULT" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Supporting fork validation on standard GitHub-hosted Ubuntu 24.04; does not replace upstream required CI.\n' >> "$GITHUB_STEP_SUMMARY"
