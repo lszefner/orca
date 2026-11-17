@@ -93,6 +93,7 @@ export const emulatorApi = {
     callback: (data: {
       worktreeId: string
       previousStreamUrl?: string
+      repairError?: string
       info: { deviceUdid: string; streamUrl: string; wsUrl: string; axUrl?: string }
     }) => void
   ): (() => void) => {
@@ -101,6 +102,7 @@ export const emulatorApi = {
       data: {
         worktreeId: string
         previousStreamUrl?: string
+        repairError?: string
         info: { deviceUdid: string; streamUrl: string; wsUrl: string; axUrl?: string }
       }
     ) => callback(data)

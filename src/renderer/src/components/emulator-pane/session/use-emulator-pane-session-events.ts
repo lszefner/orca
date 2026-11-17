@@ -4,7 +4,6 @@ import type { EmulatorPaneSession, SimulatorDeviceRow } from './emulator-pane-ty
 export const EMULATOR_LOCAL_SHUTDOWN_EVENT = 'orca:emulator-shutdown'
 
 type UseEmulatorPaneSessionEventsArgs = {
-  worktreeId: string
   sessionRefs: {
     liveStreamRef: React.RefObject<string | undefined>
     liveTargetRef: React.RefObject<string | null>
@@ -12,20 +11,27 @@ type UseEmulatorPaneSessionEventsArgs = {
   applySession: (info: EmulatorPaneSession['info'], attached?: boolean) => void
   refreshDevices: (bootedTarget?: string | null) => Promise<SimulatorDeviceRow[]>
   clearSessionAfterShutdown: (deviceTarget?: string | null) => void
+  recovery: {
+    worktreeId: string
+    setSession: React.Dispatch<React.SetStateAction<EmulatorPaneSession | null>>
+    setError: (message: string | null) => void
+    suppressAutoAttachRef: React.RefObject<boolean>
+  }
 }
 
 export function useEmulatorPaneSessionEvents({
-  worktreeId,
   sessionRefs: { liveStreamRef, liveTargetRef },
   applySession,
   refreshDevices,
-  clearSessionAfterShutdown
+  clearSessionAfterShutdown,
+  recovery: { worktreeId, setSession, setError, suppressAutoAttachRef }
 }: UseEmulatorPaneSessionEventsArgs): void {
   useEffect(() => {
     const onAuto = (ev: Event): void => {
       const detail = (ev as CustomEvent).detail as {
         worktreeId?: string
         previousStreamUrl?: string
+        repairError?: string
         info?: EmulatorPaneSession['info']
       }
       if (detail?.worktreeId && detail.worktreeId !== worktreeId) {
@@ -41,12 +47,29 @@ export function useEmulatorPaneSessionEvents({
       if (!detail?.info?.streamUrl && !detail?.info?.wsUrl) {
         return
       }
+      if (detail.repairError) {
+        setSession({ attached: false, info: detail.info })
+        liveStreamRef.current = undefined
+        liveTargetRef.current = detail.info?.deviceUdid ?? detail.info?.device ?? null
+        suppressAutoAttachRef.current = true
+        setError(detail.repairError)
+        return
+      }
       applySession(detail.info, true)
       void refreshDevices(detail.info.deviceUdid || detail.info.device)
     }
     window.addEventListener('orca:emulator-auto-attach', onAuto)
     return () => window.removeEventListener('orca:emulator-auto-attach', onAuto)
-  }, [applySession, liveStreamRef, liveTargetRef, refreshDevices, worktreeId])
+  }, [
+    applySession,
+    liveStreamRef,
+    liveTargetRef,
+    setSession,
+    setError,
+    suppressAutoAttachRef,
+    refreshDevices,
+    worktreeId
+  ])
 
   useEffect(() => {
     const onShutdown = (ev: Event): void => {

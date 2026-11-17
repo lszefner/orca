@@ -10,7 +10,7 @@ export function registerContentCreationIpcBridge(
   isRuntimeEnvironmentActive: () => boolean
 ): void {
   const unsubscribeEmulatorAutoAttach = window.api.emulator?.onAutoAttach(
-    ({ worktreeId, info, previousStreamUrl }) => {
+    ({ worktreeId, info, previousStreamUrl, repairError }) => {
       if (isRuntimeEnvironmentActive()) {
         return
       }
@@ -29,7 +29,7 @@ export function registerContentCreationIpcBridge(
       window.setTimeout(() => {
         window.dispatchEvent(
           new CustomEvent('orca:emulator-auto-attach', {
-            detail: { worktreeId, info, previousStreamUrl }
+            detail: { worktreeId, info, previousStreamUrl, repairError }
           })
         )
       }, 0)

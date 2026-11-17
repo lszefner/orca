@@ -276,11 +276,11 @@ export function useEmulatorPaneSession({
   useAutomaticEmulatorAttach(attach, autoAttachOnMount, loading, session, suppressAutoAttachRef)
 
   useEmulatorPaneSessionEvents({
-    worktreeId,
     sessionRefs: { liveStreamRef, liveTargetRef },
     applySession,
     refreshDevices,
-    clearSessionAfterShutdown
+    clearSessionAfterShutdown,
+    recovery: { worktreeId, setSession, setError, suppressAutoAttachRef }
   })
 
   useEmulatorPaneManualLaunchEvents({

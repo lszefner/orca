@@ -1,4 +1,5 @@
 import { EmulatorError } from './emulator-errors'
+import { SimulatorInputRepairPartialError } from './simulator-input-repair-error'
 import type { EmulatorSessionInfo } from './emulator-types'
 import type { EmulatorSessionState } from './emulator-bridge-types'
 import type { EmulatorSessionRegistry } from './emulator-session-registry'
@@ -40,6 +41,7 @@ export class EmulatorInputRepair {
     if (
       !session ||
       !session.managed ||
+      session.needsInputRecovery ||
       session.backend !== 'ios' ||
       session.deviceUdid !== deviceUdid ||
       session.streamUrl !== streamUrl ||
@@ -57,7 +59,8 @@ export class EmulatorInputRepair {
     worktreeId: string,
     expected: EmulatorSessionState
   ): Promise<{
-    status: 'clear' | 'reconnected' | 'blocked' | 'unknown'
+    status: 'clear' | 'reconnected' | 'blocked' | 'unknown' | 'failed'
+    message?: string
     worktreeIds: string[]
     info?: EmulatorSessionInfo
   }> {
@@ -77,7 +80,8 @@ export class EmulatorInputRepair {
       const assertCurrent = () => {
         if (
           this.registry.getActiveSessionKey(worktreeId) !== expected.deviceUdid ||
-          this.registry.getSession(expected.deviceUdid) !== expected
+          this.registry.getSession(expected.deviceUdid) !== expected ||
+          expected.needsInputRecovery
         ) {
           throw new EmulatorError(
             'emulator_no_active',
@@ -93,7 +97,16 @@ export class EmulatorInputRepair {
           'The simulator helper is no longer owned by this session.'
         )
       }
-      const replacement = await this.ios.repairInput(info, assertCurrent)
+      let replacement: EmulatorSessionInfo | null
+      try {
+        replacement = await this.ios.repairInput(info, assertCurrent)
+      } catch (error) {
+        if (!(error instanceof SimulatorInputRepairPartialError)) {
+          throw error
+        }
+        const worktreeIds = this.registry.invalidateInputSession(expected)
+        return { status: 'failed', worktreeIds, info, message: error.message }
+      }
       if (!replacement) {
         return { status: 'clear', worktreeIds: [] }
       }
@@ -122,8 +135,80 @@ export class EmulatorInputRepair {
     }
   }
 
+  assertDeviceUsable(deviceUdid: string): void {
+    this.assertDeviceNotRepairing(deviceUdid)
+    const session = this.registry
+      .listSessions()
+      .find((item) => item.deviceUdid.toUpperCase() === deviceUdid.toUpperCase())
+    if (session?.needsInputRecovery) {
+      throw new EmulatorError(
+        'emulator_no_active',
+        'Simulator input needs reconnection. Connect again to restart its helper without shutting down the simulator.'
+      )
+    }
+  }
+
+  async recoverInputSession(
+    worktreeId: string,
+    device: string
+  ): Promise<{
+    info: EmulatorSessionInfo
+    worktreeIds: string[]
+    previousStreamUrl: string
+  } | null> {
+    const key = this.registry.getActiveSessionKey(worktreeId)
+    const session = key ? this.registry.getSession(key) : undefined
+    if (!session?.needsInputRecovery) {
+      return null
+    }
+    const backend = await this.backendForDevice(device)
+    if (backend.kind !== 'ios') {
+      return null
+    }
+    const resolved = await this.ios.resolveDeviceId(device)
+    if (resolved.toUpperCase() !== session.deviceUdid.toUpperCase()) {
+      return null
+    }
+    if (this.inputRepairs.has(session.deviceUdid.toUpperCase()) || this.lifecycleOperations > 1) {
+      throw new EmulatorError(
+        'emulator_error',
+        'A simulator operation is in progress. Try connecting again.'
+      )
+    }
+    const repairKey = session.deviceUdid.toUpperCase()
+    this.inputRepairs.set(
+      repairKey,
+      new Promise<void>((resolve) => this.finishInputRepairs.set(repairKey, resolve))
+    )
+    try {
+      if (
+        this.registry.getActiveSessionKey(worktreeId) !== key ||
+        this.registry.getSession(session.deviceUdid) !== session
+      ) {
+        throw new EmulatorError(
+          'emulator_no_active',
+          'The simulator session changed. Connect again.'
+        )
+      }
+      const oldInfo = this.registry.toSessionInfo(session)
+      const info = await this.ios.restartInputHelper(oldInfo)
+      return {
+        info,
+        worktreeIds: this.registry.replaceSession(session, info),
+        previousStreamUrl: oldInfo.streamUrl
+      }
+    } finally {
+      this.inputRepairs.delete(repairKey)
+      this.finishInputRepairs.get(repairKey)?.()
+      this.finishInputRepairs.delete(repairKey)
+    }
+  }
+
   async assertAttachAllowed(worktreeId: string | undefined, device: string): Promise<void> {
-    if (this.inputRepairs.size === 0) {
+    if (
+      this.inputRepairs.size === 0 &&
+      !this.registry.listSessions().some((session) => session.needsInputRecovery)
+    ) {
       return
     }
     this.assertDeviceNotRepairing(
@@ -140,6 +225,6 @@ export class EmulatorInputRepair {
         'Cannot resolve the emulator while input repair is in progress. Try again when it finishes.'
       )
     }
-    this.assertDeviceNotRepairing(resolved)
+    this.assertDeviceUsable(resolved)
   }
 }

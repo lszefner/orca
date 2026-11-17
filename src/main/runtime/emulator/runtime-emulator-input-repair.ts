@@ -15,7 +15,8 @@ export class RuntimeEmulatorInputRepair {
     private readonly notify: (
       worktreeId: string,
       info: EmulatorSessionInfo,
-      previousStreamUrl: string
+      previousStreamUrl: string,
+      repairError?: string
     ) => void
   ) {}
 
@@ -35,10 +36,10 @@ export class RuntimeEmulatorInputRepair {
     return { token }
   }
 
-  async emulatorRepairInput(params: {
-    worktree: string
-    token: string
-  }): Promise<{ status: 'clear' | 'reconnected' | 'blocked' | 'unknown' }> {
+  async emulatorRepairInput(params: { worktree: string; token: string }): Promise<{
+    status: 'clear' | 'reconnected' | 'blocked' | 'unknown' | 'failed'
+    message?: string
+  }> {
     const worktreeId = await this.resolveWorkspace(params.worktree)
     const confirmation = this.confirmations.get(worktreeId)
     if (!confirmation || confirmation.token !== params.token) {
@@ -51,9 +52,9 @@ export class RuntimeEmulatorInputRepair {
     const result = await this.requireBridge().repairInput(worktreeId, confirmation.session)
     if (result.info) {
       for (const id of result.worktreeIds) {
-        this.notify(id, result.info, confirmation.session.streamUrl)
+        this.notify(id, result.info, confirmation.session.streamUrl, result.message)
       }
     }
-    return { status: result.status }
+    return { status: result.status, ...(result.message ? { message: result.message } : {}) }
   }
 }

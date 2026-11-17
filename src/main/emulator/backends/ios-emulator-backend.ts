@@ -22,7 +22,7 @@ import type { EmulatorBridgeOptions } from '../emulator-bridge-types'
 import { sendEmulatorGestureSequence, type EmulatorGesturePoint } from '../emulator-gesture-sender'
 import { requestServeSimAccessibilityTree } from '../serve-sim-accessibility-tree'
 import { assertSimulatorInputNotShadowedByDeviceHub } from '../simulator-device-hub-input'
-import { repairIosSimulatorInput } from './ios-simulator-input-repair'
+import { repairIosSimulatorInput, restartIosInputHelper } from './ios-simulator-input-repair'
 import type {
   BackendAvailability,
   EmulatorBackend,
@@ -214,6 +214,15 @@ export class IosEmulatorBackend implements EmulatorBackend {
     return repairIosSimulatorInput(
       info,
       assertCurrent,
+      this.sessions,
+      () => this.serveSimExecutable,
+      this.waitForEndpointReady
+    )
+  }
+
+  restartInputHelper(info: EmulatorSessionInfo): Promise<EmulatorSessionInfo> {
+    return restartIosInputHelper(
+      info,
       this.sessions,
       () => this.serveSimExecutable,
       this.waitForEndpointReady

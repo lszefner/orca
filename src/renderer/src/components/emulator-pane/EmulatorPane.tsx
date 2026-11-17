@@ -133,34 +133,43 @@ export default function EmulatorPane({ tab, worktreeId, isActive = true }: Emula
     setRepairMessage(null)
     try {
       const result = await callRuntimeRpc<{
-        status: 'clear' | 'reconnected' | 'blocked' | 'unknown'
+        status: 'clear' | 'reconnected' | 'blocked' | 'unknown' | 'failed'
+        message?: string
       }>(
         { kind: 'local' },
         'emulator.repairInput',
         { worktree: worktreeId, token: target.token },
         { timeoutMs: 60_000 }
       )
-      void recheckInput()
+      if (result.status !== 'failed') {
+        void recheckInput()
+      }
       setRepairMessage(
-        result.status === 'clear'
-          ? t(
-              'components.emulator.inputRepair.alreadyClear',
-              'Device Hub is no longer blocking input. No repair was needed.'
-            )
-          : result.status === 'reconnected'
+        result.status === 'failed'
+          ? (result.message ??
+              t(
+                'components.emulator.inputRepair.failed',
+                'Input repair failed. Connect again to restart its helper.'
+              ))
+          : result.status === 'clear'
             ? t(
-                'components.emulator.inputRepair.reconnected',
-                'The helper reconnected. Try tapping and typing in the simulator.'
+                'components.emulator.inputRepair.alreadyClear',
+                'Device Hub is no longer blocking input. No repair was needed.'
               )
-            : result.status === 'blocked'
+            : result.status === 'reconnected'
               ? t(
-                  'components.emulator.inputRepair.blocked',
-                  'Device Hub is still blocking input. Quit Device Hub and attach the simulator again.'
+                  'components.emulator.inputRepair.reconnected',
+                  'The helper reconnected. Try tapping and typing in the simulator.'
                 )
-              : t(
-                  'components.emulator.inputRepair.unknown',
-                  'The helper reconnected, but input could not be checked. Try tapping and typing, or quit Device Hub and attach again.'
-                )
+              : result.status === 'blocked'
+                ? t(
+                    'components.emulator.inputRepair.blocked',
+                    'Device Hub is still blocking input. Quit Device Hub and attach the simulator again.'
+                  )
+                : t(
+                    'components.emulator.inputRepair.unknown',
+                    'The helper reconnected, but input could not be checked. Try tapping and typing, or quit Device Hub and attach again.'
+                  )
       )
     } catch (failure) {
       setRepairMessage(

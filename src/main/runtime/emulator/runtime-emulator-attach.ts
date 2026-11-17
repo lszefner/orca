@@ -34,7 +34,8 @@ export class RuntimeEmulatorAttach {
     private readonly notify: (
       worktreeId: string,
       info: EmulatorSessionInfo,
-      focus?: boolean
+      focus?: boolean,
+      previousStreamUrl?: string
     ) => void
   ) {}
 
@@ -131,6 +132,18 @@ export class RuntimeEmulatorAttach {
           emulatorFailureText('noDeviceSpecified')
         )
       }
+      if (worktreeId) {
+        const recovered = await bridge.recoverInputSession(worktreeId, device)
+        if (recovered) {
+          for (const id of recovered.worktreeIds) {
+            this.notify(id, recovered.info, false, recovered.previousStreamUrl)
+          }
+          assertCurrent()
+          remember()
+          return { attached: true, info: recovered.info }
+        }
+      }
+      assertCurrent()
       await bridge.assertAttachAllowed(worktreeId, device)
       assertCurrent()
       if (worktreeId) {

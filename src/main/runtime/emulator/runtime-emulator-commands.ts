@@ -26,14 +26,14 @@ export class RuntimeEmulatorCommands {
     this.inputRepair = new RuntimeEmulatorInputRepair(
       (selector) => host.resolveEmulatorWorkspaceId(selector),
       () => this.requireEmulatorBridge(),
-      (worktreeId, info, previousStreamUrl) =>
-        this.notifyRendererEmulatorAutoAttach(worktreeId, info, previousStreamUrl)
+      (worktreeId, info, previousStreamUrl, repairError) =>
+        this.notifyRendererEmulatorAutoAttach(worktreeId, info, previousStreamUrl, repairError)
     )
     this.attachCommands = new RuntimeEmulatorAttach(
       host,
       () => this.requireEmulatorBridge(),
-      (worktreeId, info, focus) => {
-        this.notifyRendererEmulatorAutoAttach(worktreeId, info)
+      (worktreeId, info, focus, previousStreamUrl) => {
+        this.notifyRendererEmulatorAutoAttach(worktreeId, info, previousStreamUrl)
         if (focus) {
           this.notifyRendererEmulatorPaneFocus(worktreeId)
         }
@@ -308,9 +308,15 @@ export class RuntimeEmulatorCommands {
   private notifyRendererEmulatorAutoAttach(
     worktreeId: string,
     info: EmulatorSessionInfo,
-    previousStreamUrl?: string
+    previousStreamUrl?: string,
+    repairError?: string
   ): void {
-    this.sendToRenderer('ui:emulatorAutoAttach', { worktreeId, info, previousStreamUrl })
+    this.sendToRenderer('ui:emulatorAutoAttach', {
+      worktreeId,
+      info,
+      previousStreamUrl,
+      repairError
+    })
   }
 
   async emulatorExecRaw(params: {

@@ -52,7 +52,32 @@ export class EmulatorSessionRegistry {
       return null
     }
     const session = this.sessions.get(key)
-    return session ? toSessionInfo(session) : null
+    return session && !session.needsInputRecovery ? toSessionInfo(session) : null
+  }
+
+  async getReusableActiveForWorktree(
+    worktreeId: string,
+    device: string | undefined,
+    backendForKind: (kind: EmulatorBackendKind) => EmulatorBackend | null
+  ): Promise<EmulatorSessionInfo | null> {
+    const active = this.getActiveForWorktree(worktreeId)
+    if (!active) {
+      return null
+    }
+    const key = this.getActiveSessionKey(worktreeId)
+    const session = key ? this.getSession(key) : undefined
+    const backend = session ? backendForKind(session.backend) : null
+    if (!backend) {
+      return null
+    }
+    if (device) {
+      // An unbooted AVD cannot resolve yet; let the caller fall through to a fresh attach.
+      const resolved = await backend.resolveDeviceId(device).catch(() => null)
+      if (resolved !== active.deviceUdid) {
+        return null
+      }
+    }
+    return (await backend.isSessionReusable(active)) ? active : null
   }
 
   getActiveSessionKey(worktreeId: string): string | null {
@@ -65,7 +90,7 @@ export class EmulatorSessionRegistry {
 
   getIosVideoStreamUrl(key: string): string | null {
     const session = this.sessions.get(key)
-    return session?.backend === 'ios'
+    return session?.backend === 'ios' && !session.needsInputRecovery
       ? (deriveAvccUrlFromStreamUrl(session.streamUrl) ?? null)
       : null
   }
@@ -90,7 +115,11 @@ export class EmulatorSessionRegistry {
     const rows: EmulatorActiveSession[] = []
     for (const [activeWorktreeId, key] of this.activeByWorktree) {
       const session = this.sessions.get(key)
-      if (session && (!worktreeId || activeWorktreeId === worktreeId)) {
+      if (
+        session &&
+        !session.needsInputRecovery &&
+        (!worktreeId || activeWorktreeId === worktreeId)
+      ) {
         rows.push({
           worktreeId: activeWorktreeId,
           backend: session.backend,
@@ -99,6 +128,14 @@ export class EmulatorSessionRegistry {
       }
     }
     return rows
+  }
+
+  invalidateInputSession(expected: EmulatorSessionState): string[] {
+    if (this.sessions.get(expected.deviceUdid) !== expected) {
+      throw new Error('Simulator session changed during repair.')
+    }
+    expected.needsInputRecovery = true
+    return this.worktreesForSession(expected.deviceUdid)
   }
 
   worktreesForSession(key: string): string[] {
@@ -120,7 +157,8 @@ export class EmulatorSessionRegistry {
       streamUrl: info.streamUrl,
       axUrl: info.axUrl,
       pid: info.helperPid,
-      streamCodec: info.streamCodec ?? expected.streamCodec
+      streamCodec: info.streamCodec ?? expected.streamCodec,
+      needsInputRecovery: false
     })
     return this.worktreesForSession(expected.deviceUdid)
   }

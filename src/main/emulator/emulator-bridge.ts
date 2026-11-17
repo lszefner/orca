@@ -4,7 +4,7 @@ import type { EmulatorActiveSession, EmulatorSessionInfo } from './emulator-type
 import type { SimulatorDevice } from './simctl-simulator-devices'
 import type { EmulatorBridgeOptions, EmulatorSessionState } from './emulator-bridge-types'
 import { EmulatorInputRepair } from './emulator-input-repair'
-import { destroyManagedEmulatorSessions } from './emulator-session-cleanup'
+import { destroyManagedEmulatorSessions, stopEmulatorTarget } from './emulator-session-cleanup'
 import type { EmulatorGesturePoint } from './emulator-gesture-sender'
 import { EmulatorSessionRegistry } from './emulator-session-registry'
 import {
@@ -42,8 +42,10 @@ export class EmulatorBridge {
     this.controls = new EmulatorControls(
       this.sessionRegistry,
       (opts) => this.resolveTarget(opts),
-      (udid) => this.inputRepair.assertDeviceNotRepairing(udid),
-      () => this.inputRepair.inputRepairs.size > 0
+      (udid) => this.inputRepair.assertDeviceUsable(udid),
+      () =>
+        this.inputRepair.inputRepairs.size > 0 ||
+        this.sessionRegistry.listSessions().some((session) => session.needsInputRecovery)
     )
     this.backends = [this.iosBackend, this.androidBackend]
   }
@@ -62,6 +64,10 @@ export class EmulatorBridge {
 
   repairInput(worktreeId: string, expected: EmulatorSessionState) {
     return this.inputRepair.repairInput(worktreeId, expected)
+  }
+
+  recoverInputSession(worktreeId: string, device: string) {
+    return this.inputRepair.recoverInputSession(worktreeId, device)
   }
 
   assertAttachAllowed(worktreeId: string | undefined, device: string): Promise<void> {
@@ -119,30 +125,20 @@ export class EmulatorBridge {
 
   // Keep slow-booting Android devices alive across switches for fast reattachment.
   async stopActiveForSwitch(worktreeId: string): Promise<string | null> {
-    const keepAlive = this.backendForActiveWorktree(worktreeId)?.kind === 'android'
+    const key = this.sessionRegistry.getActiveSessionKey(worktreeId)
+    const keepAlive =
+      this.backendForActiveWorktree(worktreeId)?.kind === 'android' ||
+      (key && this.sessionRegistry.getSession(key)?.needsInputRecovery === true)
     return this.stopActiveForWorktreeInternal(worktreeId, { shutdownDevice: !keepAlive })
   }
 
-  async getReusableActiveForWorktree(
+  getReusableActiveForWorktree(
     worktreeId: string,
     device?: string
   ): Promise<EmulatorSessionInfo | null> {
-    const active = this.getActiveForWorktree(worktreeId)
-    if (!active) {
-      return null
-    }
-    const backend = this.backendForActiveWorktree(worktreeId)
-    if (!backend) {
-      return null
-    }
-    if (device) {
-      // An unbooted AVD cannot resolve yet; let the caller fall through to a fresh attach.
-      const resolved = await backend.resolveDeviceId(device).catch(() => null)
-      if (resolved !== active.deviceUdid) {
-        return null
-      }
-    }
-    return (await backend.isSessionReusable(active)) ? active : null
+    return this.sessionRegistry.getReusableActiveForWorktree(worktreeId, device, (kind) =>
+      this.backendForKind(kind)
+    )
   }
 
   async stopActiveForWorktree(
@@ -187,7 +183,7 @@ export class EmulatorBridge {
       (info) => this.sessionRegistry.hasActiveWorktreeForSession(info.deviceUdid),
       {
         includeOrphaned: !options.managedOnly,
-        shutdownDevice: options.shutdownDevice
+        shutdownDevice: options.shutdownDevice && !session.needsInputRecovery
       }
     )
     if (!this.sessionRegistry.hasActiveWorktreeForSession(key)) {
@@ -234,9 +230,13 @@ export class EmulatorBridge {
 
   async acquireHelperForDevice(device: string): Promise<EmulatorStartLease> {
     const backend = await this.backendForDevice(device)
-    if (this.inputRepair.inputRepairs.size && backend.kind === 'ios') {
+    if (
+      backend.kind === 'ios' &&
+      (this.inputRepair.inputRepairs.size ||
+        this.sessionRegistry.listSessions().some((session) => session.needsInputRecovery))
+    ) {
       const udid = await backend.resolveDeviceId(device)
-      this.inputRepair.assertDeviceNotRepairing(udid)
+      this.inputRepair.assertDeviceUsable(udid)
     }
     return this.startLeases.acquire(backend, device, (info) =>
       this.sessionRegistry.hasActiveWorktreeForSession(info.deviceUdid)
@@ -251,27 +251,20 @@ export class EmulatorBridge {
     return this.stopTarget(device, worktreeId, true)
   }
 
-  private async stopTarget(
+  private stopTarget(
     device: string | undefined,
     worktreeId: string | undefined,
     shutdown: boolean
   ): Promise<string> {
-    const target = await this.resolveTarget({ device, worktreeId })
-    const backend = target.backend
-    const udid = await backend.resolveDeviceId(target.device)
-    this.inputRepair.assertDeviceNotRepairing(udid)
-    if (!device && worktreeId) {
-      return (await this.stopActiveForWorktree(worktreeId, { shutdownDevice: shutdown })) ?? udid
-    }
-    await backend.stopHelperForDevice(udid, {
-      helperPid: this.sessionRegistry.getSession(udid)?.pid,
-      includeOrphaned: true
-    })
-    if (shutdown) {
-      await backend.shutdownDevice(udid)
-    }
-    this.sessionRegistry.clearSessionAndWorktrees(udid)
-    return udid
+    return stopEmulatorTarget(
+      device,
+      worktreeId,
+      shutdown,
+      this.sessionRegistry,
+      (opts) => this.resolveTarget(opts),
+      (udid) => this.inputRepair.assertDeviceNotRepairing(udid),
+      (id, options) => this.stopActiveForWorktree(id, options)
+    )
   }
 
   hasLiveManagedSessions(): Promise<boolean> {

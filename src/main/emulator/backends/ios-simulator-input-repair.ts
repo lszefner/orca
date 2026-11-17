@@ -1,9 +1,11 @@
 import { EmulatorError } from '../emulator-errors'
+import { SimulatorInputRepairPartialError } from '../simulator-input-repair-error'
 import type { EmulatorSessionInfo } from '../emulator-types'
 import type { ServeSimOwnedSessions } from '../serve-sim-owned-session'
 import { execServeSimCommand, type ServeSimExecutable } from '../serve-sim-execution'
 import { listServeSimHelperProcessesForDevice } from '../serve-sim-helper-processes'
 import { readDeviceHubInputState } from '../simulator-device-hub-input'
+import { listSimulatorDevices } from '../simctl-simulator-devices'
 
 export async function repairIosSimulatorInput(
   info: EmulatorSessionInfo,
@@ -26,13 +28,13 @@ export async function repairIosSimulatorInput(
     try {
       await sessions.resumeInput(info)
     } catch {
-      throw new EmulatorError(
-        'emulator_helper_failed',
-        'Could not resume simulator input. Reattach the simulator.'
+      throw new SimulatorInputRepairPartialError(
+        'Could not resume simulator input. Connect again to restart its helper without shutting down the simulator.'
       )
     }
     throw error
   }
+  let commandStarted = false
   try {
     assertCurrent()
     if ((await readDeviceHubInputState(info.deviceUdid)) === 'clear') {
@@ -41,54 +43,67 @@ export async function repairIosSimulatorInput(
     assertCurrent()
     let result: unknown
     try {
+      commandStarted = true
       result = await execServeSimCommand(executable(), ['repair-input', '-d', info.deviceUdid])
     } catch (error) {
-      throw new EmulatorError(
-        'emulator_error',
-        `Repair failed and simulator apps may have closed: ${error instanceof Error ? error.message : String(error)}`
+      throw new SimulatorInputRepairPartialError(
+        `Repair failed and simulator apps may have closed. Connect again to restart its helper without shutting down the simulator. ${error instanceof Error ? error.message : String(error)}`
       )
     }
     if (typeof result === 'string' && result.includes('Input is not shadowed')) {
+      commandStarted = false
       return null
     }
     if (typeof result !== 'string' || !result.startsWith('Input repaired.')) {
-      throw new EmulatorError(
-        'emulator_error',
-        'Repair returned an unknown result. Simulator apps may have closed; check the simulator before retrying.'
+      throw new SimulatorInputRepairPartialError(
+        'Repair returned an unknown result and simulator apps may have closed. Connect again to restart its helper without shutting down the simulator.'
       )
     }
-    try {
-      await sessions.stop(info.deviceUdid, info.helperPid)
-      return await sessions.start(
-        info.deviceUdid,
-        executable(),
-        async () => {
-          const existing = await listServeSimHelperProcessesForDevice(info.deviceUdid, {
-            includeOrphaned: true
-          })
-          if (existing.length > 0) {
-            throw new EmulatorError(
-              'emulator_helper_failed',
-              'Another simulator helper appeared during repair.'
-            )
-          }
-        },
-        (next) => ready(next.streamUrl)
-      )
-    } catch (error) {
-      throw new EmulatorError(
-        'emulator_helper_failed',
-        `Simulator apps may have closed, but its helper could not reconnect: ${error instanceof Error ? error.message : String(error)}`
-      )
-    }
+    return await restartIosInputHelper(info, sessions, executable, ready)
   } finally {
-    await sessions.resumeInput(info).catch(reportResumeFailure)
+    if (!commandStarted) {
+      await sessions.resumeInput(info).catch(reportResumeFailure)
+    }
   }
 }
 
 function reportResumeFailure(): never {
-  throw new EmulatorError(
-    'emulator_helper_failed',
-    'Simulator apps may have closed and input could not be resumed. Reattach the simulator.'
+  throw new SimulatorInputRepairPartialError(
+    'Simulator input could not be resumed. Connect again to restart its helper without shutting down the simulator.'
   )
+}
+
+export async function restartIosInputHelper(
+  info: EmulatorSessionInfo,
+  sessions: ServeSimOwnedSessions,
+  executable: () => ServeSimExecutable,
+  ready: (endpoint: string) => Promise<boolean>
+): Promise<EmulatorSessionInfo> {
+  try {
+    const devices = await listSimulatorDevices()
+    if (!devices.some((device) => device.udid === info.deviceUdid && device.state === 'Booted')) {
+      throw new EmulatorError('emulator_no_active', 'The simulator is no longer booted.')
+    }
+    await sessions.stop(info.deviceUdid, info.helperPid)
+    return await sessions.start(
+      info.deviceUdid,
+      executable(),
+      async () => {
+        const existing = await listServeSimHelperProcessesForDevice(info.deviceUdid, {
+          includeOrphaned: true
+        })
+        if (existing.length > 0) {
+          throw new EmulatorError(
+            'emulator_helper_failed',
+            'Another simulator helper appeared during recovery.'
+          )
+        }
+      },
+      (next) => ready(next.streamUrl)
+    )
+  } catch (error) {
+    throw new SimulatorInputRepairPartialError(
+      `Simulator apps may have closed, but its helper could not reconnect. Connect again to retry without shutting down the simulator. ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
 }

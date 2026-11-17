@@ -152,7 +152,7 @@ describe('IosEmulatorBackend', () => {
       execServeSimCommandMock.mockRejectedValueOnce(new Error('kickstart failed'))
       await expect(backend.repairInput(info, () => {})).rejects.toThrow('apps may have closed')
       expect(pause).toHaveBeenCalledOnce()
-      expect(resume).toHaveBeenCalledOnce()
+      expect(resume).not.toHaveBeenCalled()
       expect(stop).not.toHaveBeenCalled()
       expect(shutdownSimulatorDeviceMock).not.toHaveBeenCalled()
     } finally {
@@ -160,6 +160,30 @@ describe('IosEmulatorBackend', () => {
       pause.mockRestore()
       resume.mockRestore()
       stop.mockRestore()
+    }
+  })
+
+  it('restarts an owned helper on a booted device without shutting it down', async () => {
+    const info = {
+      deviceUdid: 'device-1',
+      streamUrl: 'http://old',
+      wsUrl: 'ws://old',
+      helperPid: 123
+    }
+    const replacement = { ...info, streamUrl: 'http://new', helperPid: 456 }
+    listSimulatorDevicesMock.mockResolvedValue([
+      { udid: 'device-1', name: 'test', state: 'Booted', runtime: 'iOS', isAvailable: true }
+    ])
+    const stop = vi.spyOn(ServeSimOwnedSessions.prototype, 'stop').mockResolvedValue()
+    const start = vi.spyOn(ServeSimOwnedSessions.prototype, 'start').mockResolvedValue(replacement)
+    try {
+      await expect(new IosEmulatorBackend().restartInputHelper(info)).resolves.toEqual(replacement)
+      expect(stop).toHaveBeenCalledWith('device-1', 123)
+      expect(start).toHaveBeenCalledOnce()
+      expect(shutdownSimulatorDeviceMock).not.toHaveBeenCalled()
+    } finally {
+      stop.mockRestore()
+      start.mockRestore()
     }
   })
 })

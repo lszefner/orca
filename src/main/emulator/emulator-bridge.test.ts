@@ -66,6 +66,7 @@ vi.mock('os', async (importOriginal) => {
   return { ...actual, platform: () => 'darwin' }
 })
 import { EmulatorBridge } from './emulator-bridge'
+import { SimulatorInputRepairPartialError } from './simulator-input-repair-error'
 import { IosEmulatorBackend } from './backends/ios-emulator-backend'
 import { RuntimeEmulatorCommands } from '../runtime/emulator/runtime-emulator-commands'
 
@@ -258,6 +259,68 @@ describe('input repair session ownership', () => {
     } finally {
       owns.mockRestore()
       repair.mockRestore()
+    }
+  })
+
+  it('invalidates every shared attachment after a partial repair and reconnects without shutdown', async () => {
+    const owns = vi.spyOn(IosEmulatorBackend.prototype, 'ownsSession').mockReturnValue(true)
+    const repair = vi
+      .spyOn(IosEmulatorBackend.prototype, 'repairInput')
+      .mockRejectedValue(
+        new SimulatorInputRepairPartialError('Apps may have closed. Connect again.')
+      )
+    const replacement = {
+      ...session('device-1'),
+      helperPid: 4567,
+      streamUrl: 'http://new/stream.mjpeg'
+    }
+    const restart = vi
+      .spyOn(IosEmulatorBackend.prototype, 'restartInputHelper')
+      .mockRejectedValueOnce(new Error('restart failed'))
+      .mockResolvedValueOnce(replacement)
+    const send = vi.fn()
+    try {
+      const bridge = new EmulatorBridge()
+      bridge.registerActiveEmulator('wt-1', session('device-1'), { managed: true })
+      bridge.registerActiveEmulator('wt-2', session('device-1'), { managed: true })
+      const commands = new RuntimeEmulatorCommands({
+        getEmulatorBridge: () => bridge,
+        resolveEmulatorWorkspaceId: async (selector) => selector,
+        resolveEmulatorCleanupWorkspaceId: async (selector) => selector,
+        getAuthoritativeWindow: () => ({ webContents: { send } }) as never,
+        getSettings: () => ({ mobileEmulatorEnabled: true })
+      })
+      const { token } = await commands.emulatorPrepareInputRepair({
+        worktree: 'wt-1',
+        deviceUdid: 'device-1',
+        streamUrl: 'http://127.0.0.1:3100/device-1'
+      })
+      await expect(
+        commands.emulatorRepairInput({ worktree: 'wt-1', token })
+      ).resolves.toMatchObject({ status: 'failed' })
+      expect(bridge.getActiveForWorktree('wt-1')).toBeNull()
+      expect(bridge.getActiveForWorktree('wt-2')).toBeNull()
+      expect(
+        send.mock.calls.filter(([, data]) => data.repairError).map(([, data]) => data.worktreeId)
+      ).toEqual(['wt-1', 'wt-2'])
+      await expect(
+        commands.emulatorAttach({ worktree: 'wt-1', device: 'device-1' })
+      ).rejects.toThrow('restart failed')
+      expect(bridge.getActiveForWorktree('wt-2')).toBeNull()
+      await expect(
+        commands.emulatorAttach({ worktree: 'wt-1', device: 'device-1' })
+      ).resolves.toMatchObject({ attached: true, info: replacement })
+      expect(bridge.getActiveForWorktree('wt-2')?.helperPid).toBe(4567)
+      expect(shutdownSimulatorDeviceMock).not.toHaveBeenCalled()
+      expect(
+        send.mock.calls
+          .filter(([, data]) => data.info?.helperPid === 4567)
+          .map(([, data]) => data.worktreeId)
+      ).toEqual(['wt-1', 'wt-2'])
+    } finally {
+      owns.mockRestore()
+      repair.mockRestore()
+      restart.mockRestore()
     }
   })
 })
