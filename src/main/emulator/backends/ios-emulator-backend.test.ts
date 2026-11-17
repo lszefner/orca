@@ -76,6 +76,7 @@ vi.mock('../serve-sim-detached-session', () => ({
 }))
 
 import { IosEmulatorBackend } from './ios-emulator-backend'
+import { ServeSimOwnedSessions } from '../serve-sim-owned-session'
 
 describe('IosEmulatorBackend', () => {
   beforeEach(() => {
@@ -130,5 +131,35 @@ describe('IosEmulatorBackend', () => {
     expect(ensureSimulatorBootedMock).not.toHaveBeenCalled()
     expect(killServeSimHelperProcessesForDeviceMock).not.toHaveBeenCalled()
     expect(shutdownSimulatorDeviceMock).not.toHaveBeenCalled()
+  })
+  it('does not restart a clear simulator and reports a partial command failure', async () => {
+    const info = {
+      deviceUdid: 'device-1',
+      streamUrl: 'http://stream',
+      wsUrl: 'ws://control',
+      helperPid: 123
+    }
+    const owns = vi.spyOn(ServeSimOwnedSessions.prototype, 'owns').mockReturnValue(true)
+    const pause = vi.spyOn(ServeSimOwnedSessions.prototype, 'pauseInput').mockResolvedValue()
+    const resume = vi.spyOn(ServeSimOwnedSessions.prototype, 'resumeInput').mockResolvedValue()
+    const stop = vi.spyOn(ServeSimOwnedSessions.prototype, 'stop').mockResolvedValue()
+    try {
+      const backend = new IosEmulatorBackend()
+      await expect(backend.repairInput(info, () => {})).resolves.toBeNull()
+      expect(pause).not.toHaveBeenCalled()
+      expect(execServeSimCommandMock).not.toHaveBeenCalled()
+      notifyutilState.stdout = 'com.apple.coredevice.dtuhidd.active 1\n'
+      execServeSimCommandMock.mockRejectedValueOnce(new Error('kickstart failed'))
+      await expect(backend.repairInput(info, () => {})).rejects.toThrow('apps may have closed')
+      expect(pause).toHaveBeenCalledOnce()
+      expect(resume).toHaveBeenCalledOnce()
+      expect(stop).not.toHaveBeenCalled()
+      expect(shutdownSimulatorDeviceMock).not.toHaveBeenCalled()
+    } finally {
+      owns.mockRestore()
+      pause.mockRestore()
+      resume.mockRestore()
+      stop.mockRestore()
+    }
   })
 })

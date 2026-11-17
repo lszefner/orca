@@ -86,6 +86,8 @@ export class RuntimeEmulatorAttach {
         const active = await bridge.getReusableActiveForWorktree(worktreeId)
         assertCurrent()
         if (active) {
+          await bridge.assertAttachAllowed(worktreeId, active.deviceUdid)
+          assertCurrent()
           this.notify(worktreeId, active, params.focus)
           return { attached: true, info: active }
         }
@@ -129,6 +131,8 @@ export class RuntimeEmulatorAttach {
           emulatorFailureText('noDeviceSpecified')
         )
       }
+      await bridge.assertAttachAllowed(worktreeId, device)
+      assertCurrent()
       if (worktreeId) {
         const reusable = await bridge.getReusableActiveForWorktree(worktreeId, device)
         assertCurrent()

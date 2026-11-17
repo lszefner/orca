@@ -81,9 +81,12 @@ export class EmulatorSessionRegistry {
   /** One row per worktree's live session; a shared device appears once per worktree. */
   async listLiveActive(
     worktreeId: string | undefined,
-    backendForKind: CensusBackendForKind
+    backendForKind: CensusBackendForKind,
+    skipPrune = false
   ): Promise<EmulatorActiveSession[]> {
-    await this.pruneGoneManagedSessions(backendForKind)
+    if (!skipPrune) {
+      await this.pruneGoneManagedSessions(backendForKind)
+    }
     const rows: EmulatorActiveSession[] = []
     for (const [activeWorktreeId, key] of this.activeByWorktree) {
       const session = this.sessions.get(key)
@@ -96,6 +99,30 @@ export class EmulatorSessionRegistry {
       }
     }
     return rows
+  }
+
+  worktreesForSession(key: string): string[] {
+    return [...this.activeByWorktree.entries()]
+      .filter(([, activeKey]) => activeKey === key)
+      .map(([worktreeId]) => worktreeId)
+  }
+
+  replaceSession(expected: EmulatorSessionState, info: EmulatorSessionInfo): string[] {
+    if (
+      this.sessions.get(expected.deviceUdid) !== expected ||
+      info.deviceUdid !== expected.deviceUdid
+    ) {
+      throw new Error('Simulator session changed during repair.')
+    }
+    this.sessions.set(expected.deviceUdid, {
+      ...expected,
+      wsUrl: info.wsUrl,
+      streamUrl: info.streamUrl,
+      axUrl: info.axUrl,
+      pid: info.helperPid,
+      streamCodec: info.streamCodec ?? expected.streamCodec
+    })
+    return this.worktreesForSession(expected.deviceUdid)
   }
 
   listSessions(): EmulatorSessionState[] {

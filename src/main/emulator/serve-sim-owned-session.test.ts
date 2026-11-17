@@ -14,13 +14,17 @@ describe('owned iOS helper sessions', () => {
     writeFileSync(
       join(dir, 'middleware.js'),
       `
+      import { createHash } from 'node:crypto'
       export function simMiddleware({ device }) {
         const handler = async (req, res) => {
           if (req.url.startsWith('/api/event-log')) {
             res.end(JSON.stringify({events: [{device: new URL(req.url, 'http://localhost').searchParams.get('device')}]}))
           } else { res.end(device) }
         }
-        handler.handleUpgrade = (_req, socket) => socket.destroy()
+        handler.handleUpgrade = (req, socket) => {
+          const accept = createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')
+          socket.write('HTTP/1.1 101 Switching Protocols\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Accept: ' + accept + '\\r\\n\\r\\n')
+        }
         return handler
       }
     `
@@ -67,6 +71,24 @@ describe('owned iOS helper sessions', () => {
           { json: true, stateRoot: sessions.stateRoot(A) }
         )
       ).toEqual({ events: [{ device: A }] })
+      const control = new WebSocket(first.wsUrl)
+      await new Promise<void>((resolve, reject) => {
+        control.addEventListener('open', () => resolve(), { once: true })
+        control.addEventListener(
+          'error',
+          () => reject(new Error('Control socket failed to open')),
+          { once: true }
+        )
+      })
+      const closed = new Promise<void>((resolve) =>
+        control.addEventListener('close', () => resolve(), { once: true })
+      )
+      await sessions.pauseInput(first)
+      await closed
+      expect((await fetch(first.streamUrl, { method: 'POST' })).status).toBe(404)
+      expect(await (await fetch(second.streamUrl)).text()).toBe(B)
+      await sessions.resumeInput(first)
+      expect(await (await fetch(first.streamUrl, { method: 'POST' })).text()).toBe(A)
       expect((await fetch(first.streamUrl.replace(A, B))).status).toBe(404)
       expect(
         (await fetch(first.streamUrl.replace('/stream.mjpeg', `/../${B}/stream.mjpeg`))).status

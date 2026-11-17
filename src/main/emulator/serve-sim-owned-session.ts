@@ -1,4 +1,6 @@
 import { spawnProcess } from '@orca/process-host'
+import { setOwnedSimulatorInputPaused } from './serve-sim-input-pause'
+import { OWNED_SIMULATOR_SERVER } from './serve-sim-owned-server'
 import { randomUUID } from 'node:crypto'
 import type { ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -8,42 +10,6 @@ import { pathToFileURL } from 'node:url'
 import { EmulatorError } from './emulator-errors'
 import { getServeSimEnv, type ServeSimExecutable } from './serve-sim-execution'
 import type { EmulatorSessionInfo } from './emulator-types'
-
-// The public middleware lets the OS allocate the listening port without serve-sim's port-killing CLI.
-const SERVER = `
-const { createServer } = require('node:http');
-(async () => {
-  const { simMiddleware } = await import(process.argv[1]);
-  const device = process.argv[2];
-  const token = '/' + process.argv[3];
-  const prefix = token + '/helper/' + device + '/';
-  const middleware = simMiddleware({ basePath: '/', device });
-  const route = req => {
-    try {
-      const url = new URL(req.url, 'http://127.0.0.1');
-      if (req.method === 'GET' && url.pathname === '/api/event-log') {
-        url.searchParams.set('device', device);
-        req.url = url.pathname + url.search;
-        return true;
-      }
-      if (!url.pathname.startsWith(prefix)) return false;
-      req.url = url.pathname.slice(token.length) + url.search;
-      return true;
-    } catch { return false; }
-  };
-  const server = createServer((req, res) => {
-    if (!route(req)) { res.writeHead(404); res.end(); return; }
-    Promise.resolve(middleware(req, res)).catch(() => { res.destroy(); });
-  });
-  server.on('upgrade', (req, socket, head) => {
-    if (!route(req)) { socket.destroy(); return; }
-    middleware.handleUpgrade(req, socket, head);
-  });
-  server.listen(0, '127.0.0.1', () => console.log('ORCA_PORT:' + server.address().port));
-  process.stdin.resume();
-  process.stdin.on('end', () => process.exit(0));
-})().catch(error => { console.error(error); process.exit(1); });
-`
 
 type OwnedSession = {
   info: EmulatorSessionInfo
@@ -116,7 +82,7 @@ export class ServeSimOwnedSessions {
       const token = randomUUID()
       child = spawnProcess({
         program: executable.command,
-        args: ['-e', SERVER, middleware, udid, token],
+        args: ['-e', OWNED_SIMULATOR_SERVER, middleware, udid, token],
         env: { ...getServeSimEnv(executable), TMPDIR: stateRoot },
         stdio: ['pipe', 'pipe', 'pipe']
       })
@@ -250,6 +216,27 @@ export class ServeSimOwnedSessions {
       )
     }
     return session.stateRoot
+  }
+
+  async pauseInput(info: EmulatorSessionInfo): Promise<void> {
+    await this.setInputPaused(info, true)
+  }
+
+  async resumeInput(info: EmulatorSessionInfo): Promise<void> {
+    if (this.owns(info)) {
+      await this.setInputPaused(info, false)
+    }
+  }
+
+  private async setInputPaused(info: EmulatorSessionInfo, paused: boolean): Promise<void> {
+    const session = this.sessions.get(info.deviceUdid)
+    if (!session || !this.owns(info) || !session.child.stdin || !session.child.stdout) {
+      throw new EmulatorError(
+        'emulator_no_active',
+        'Simulator helper changed before input could be updated.'
+      )
+    }
+    await setOwnedSimulatorInputPaused(session.child, paused)
   }
 
   async stop(udid: string, helperPid?: number): Promise<void> {

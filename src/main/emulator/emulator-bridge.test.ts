@@ -47,7 +47,8 @@ vi.mock('./serve-sim-helper-processes', () => ({
 }))
 
 vi.mock('./simulator-device-hub-input', () => ({
-  assertSimulatorInputNotShadowedByDeviceHub: assertInputNotShadowedMock
+  assertSimulatorInputNotShadowedByDeviceHub: assertInputNotShadowedMock,
+  readDeviceHubInputState: vi.fn(async () => 'clear')
 }))
 
 vi.mock('./simulator-app-visibility', () => ({
@@ -203,5 +204,60 @@ describe('RuntimeEmulatorCommands attach lifecycle', () => {
     })
     expect(execServeSimCommandMock).not.toHaveBeenCalled()
     expect(bridge.getActiveForWorktree('wt-1')?.deviceUdid).toBe('device-1')
+  })
+})
+
+describe('input repair session ownership', () => {
+  it('rejects a changed attachment and replaces all workspaces sharing the same session', async () => {
+    const owns = vi.spyOn(IosEmulatorBackend.prototype, 'ownsSession').mockReturnValue(true)
+    const replacement = { ...session('device-1'), streamUrl: 'http://new/stream.mjpeg' }
+    const repair = vi
+      .spyOn(IosEmulatorBackend.prototype, 'repairInput')
+      .mockResolvedValue(replacement)
+    const bridge = new EmulatorBridge()
+    bridge.registerActiveEmulator('wt-1', session('device-1'), { managed: true })
+    const stale = bridge.captureInputRepair('wt-1', 'device-1', 'http://127.0.0.1:3100/device-1')
+    bridge.registerActiveEmulator('wt-1', session('device-1'), { managed: true })
+    await expect(bridge.repairInput('wt-1', stale)).rejects.toThrow('session changed')
+    expect(repair).not.toHaveBeenCalled()
+    bridge.registerActiveEmulator('wt-2', session('device-1'), { managed: true })
+    const current = bridge.captureInputRepair('wt-1', 'device-1', 'http://127.0.0.1:3100/device-1')
+    await expect(bridge.repairInput('wt-1', current)).resolves.toMatchObject({
+      status: 'reconnected',
+      worktreeIds: ['wt-1', 'wt-2']
+    })
+    expect(bridge.getActiveForWorktree('wt-2')?.streamUrl).toBe('http://new/stream.mjpeg')
+    owns.mockRestore()
+    repair.mockRestore()
+  })
+
+  it('fences the repaired device while leaving other sessions usable', async () => {
+    const owns = vi.spyOn(IosEmulatorBackend.prototype, 'ownsSession').mockReturnValue(true)
+    let release: ((value: null) => void) | undefined
+    const repair = vi.spyOn(IosEmulatorBackend.prototype, 'repairInput').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve
+        })
+    )
+    try {
+      const bridge = new EmulatorBridge()
+      bridge.registerActiveEmulator('wt-1', session('device-1'), { managed: true })
+      bridge.registerActiveEmulator('wt-2', session('device-2'), { managed: true })
+      const target = bridge.captureInputRepair('wt-1', 'device-1', 'http://127.0.0.1:3100/device-1')
+      const pending = bridge.repairInput('wt-1', target)
+      expect(() => bridge.unregisterActiveEmulator('wt-1')).toThrow('repair is in progress')
+      await expect(bridge.assertAttachAllowed('wt-2', 'device-1')).rejects.toThrow(
+        'repair is in progress'
+      )
+      await expect(bridge.assertAttachAllowed('wt-2', 'device-2')).resolves.toBeUndefined()
+      bridge.unregisterActiveEmulator('wt-2')
+      await expect(bridge.repairInput('wt-1', target)).rejects.toThrow('operation is in progress')
+      release?.(null)
+      await expect(pending).resolves.toMatchObject({ status: 'clear' })
+    } finally {
+      owns.mockRestore()
+      repair.mockRestore()
+    }
   })
 })

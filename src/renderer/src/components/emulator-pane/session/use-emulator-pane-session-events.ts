@@ -5,6 +5,10 @@ export const EMULATOR_LOCAL_SHUTDOWN_EVENT = 'orca:emulator-shutdown'
 
 type UseEmulatorPaneSessionEventsArgs = {
   worktreeId: string
+  sessionRefs: {
+    liveStreamRef: React.RefObject<string | undefined>
+    liveTargetRef: React.RefObject<string | null>
+  }
   applySession: (info: EmulatorPaneSession['info'], attached?: boolean) => void
   refreshDevices: (bootedTarget?: string | null) => Promise<SimulatorDeviceRow[]>
   clearSessionAfterShutdown: (deviceTarget?: string | null) => void
@@ -12,6 +16,7 @@ type UseEmulatorPaneSessionEventsArgs = {
 
 export function useEmulatorPaneSessionEvents({
   worktreeId,
+  sessionRefs: { liveStreamRef, liveTargetRef },
   applySession,
   refreshDevices,
   clearSessionAfterShutdown
@@ -20,9 +25,17 @@ export function useEmulatorPaneSessionEvents({
     const onAuto = (ev: Event): void => {
       const detail = (ev as CustomEvent).detail as {
         worktreeId?: string
+        previousStreamUrl?: string
         info?: EmulatorPaneSession['info']
       }
       if (detail?.worktreeId && detail.worktreeId !== worktreeId) {
+        return
+      }
+      if (
+        detail?.previousStreamUrl &&
+        detail.previousStreamUrl !== liveStreamRef.current &&
+        (liveStreamRef.current !== undefined || liveTargetRef.current !== detail.info?.deviceUdid)
+      ) {
         return
       }
       if (!detail?.info?.streamUrl && !detail?.info?.wsUrl) {
@@ -33,7 +46,7 @@ export function useEmulatorPaneSessionEvents({
     }
     window.addEventListener('orca:emulator-auto-attach', onAuto)
     return () => window.removeEventListener('orca:emulator-auto-attach', onAuto)
-  }, [applySession, refreshDevices, worktreeId])
+  }, [applySession, liveStreamRef, liveTargetRef, refreshDevices, worktreeId])
 
   useEffect(() => {
     const onShutdown = (ev: Event): void => {
