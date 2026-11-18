@@ -2,15 +2,24 @@ import { platform } from 'node:os'
 import { EmulatorError } from './emulator-errors'
 import type { EmulatorActiveSession, EmulatorSessionInfo } from './emulator-types'
 import type { SimulatorDevice } from './simctl-simulator-devices'
-import type { EmulatorBridgeOptions } from './emulator-bridge-types'
+import type { EmulatorBridgeOptions, EmulatorSessionState } from './emulator-bridge-types'
+import { EmulatorInputRepair, type InputRepairPublication } from './emulator-input-repair'
 import type { EmulatorGesturePoint } from './emulator-gesture-sender'
 import { EmulatorSessionRegistry } from './emulator-session-registry'
-import { destroySessions, reusableForWorkspace } from './emulator-session-cleanup'
-import { stopForSwitch, stopTargetSession } from './emulator-session-cleanup'
-import { EmulatorStartLeaseRegistry } from './emulator-start-lease-registry'
-import type { EmulatorStartLease } from './emulator-start-lease-registry'
+import {
+  acquireEmulatorHelper,
+  closeAndDestroyEmulatorSessions,
+  reusableForWorkspace,
+  stopActiveWorkspace,
+  stopEmulatorTarget,
+  stopForSwitch
+} from './emulator-session-cleanup'
+import {
+  EmulatorStartLeaseRegistry,
+  type EmulatorStartLease
+} from './emulator-start-lease-registry'
 import { listAvailableEmulatorDevices } from './emulator-device-inventory'
-import { deriveAxUrlFromStreamUrl } from './serve-sim-detached-session'
+import { EmulatorControls } from './emulator-controls'
 import { IosEmulatorBackend } from './backends/ios-emulator-backend'
 import { AndroidEmulatorBackend } from './backends/android-emulator-backend'
 import type {
@@ -23,6 +32,8 @@ import type {
 
 export class EmulatorBridge {
   private readonly sessionRegistry = new EmulatorSessionRegistry()
+  private readonly controls: EmulatorControls
+  private readonly inputRepair: EmulatorInputRepair
   private readonly startLeases = new EmulatorStartLeaseRegistry()
   private readonly backends: EmulatorBackend[]
   private readonly iosBackend: IosEmulatorBackend
@@ -31,10 +42,47 @@ export class EmulatorBridge {
   constructor(options: EmulatorBridgeOptions = {}) {
     this.iosBackend = new IosEmulatorBackend(options)
     this.androidBackend = new AndroidEmulatorBackend()
+    this.inputRepair = new EmulatorInputRepair(
+      this.sessionRegistry,
+      this.iosBackend,
+      (device) => this.backendForDevice(device),
+      () => this.startLeases.assertOpen()
+    )
     // Register all backends so explicit targets reach their own host-support errors.
+    this.controls = new EmulatorControls(
+      this.sessionRegistry,
+      (opts) => this.resolveTarget(opts),
+      (udid) => this.inputRepair.assertDeviceUsable(udid),
+      () =>
+        this.inputRepair.inputRepairs.size > 0 ||
+        this.sessionRegistry.listSessions().some((session) => session.needsInputRecovery)
+    )
     this.backends = [this.iosBackend, this.androidBackend]
   }
 
+  withLifecycleOperation<T>(operation: () => Promise<T>): Promise<T> {
+    return this.inputRepair.withLifecycleOperation(operation)
+  }
+
+  captureInputRepair(worktreeId: string, deviceUdid: string, streamUrl: string) {
+    return this.inputRepair.captureInputRepair(worktreeId, deviceUdid, streamUrl)
+  }
+
+  repairInput(
+    worktreeId: string,
+    expected: EmulatorSessionState,
+    publish?: InputRepairPublication
+  ) {
+    return this.inputRepair.repairInput(worktreeId, expected, publish)
+  }
+
+  recoverInputSession(worktreeId: string, device: string, publish?: InputRepairPublication) {
+    return this.inputRepair.recoverInputSession(worktreeId, device, publish)
+  }
+
+  assertAttachAllowed(worktreeId: string | undefined, device: string): Promise<void> {
+    return this.inputRepair.assertAttachAllowed(worktreeId, device)
+  }
   assertEmulatorOpen = (): void => this.startLeases.assertOpen()
 
   listBackends(): EmulatorBackend[] {
@@ -50,7 +98,13 @@ export class EmulatorBridge {
   }
 
   async listActiveSessions(worktreeId?: string): Promise<EmulatorActiveSession[]> {
-    return this.sessionRegistry.listLiveActive(worktreeId, (kind) => this.backendForKind(kind))
+    return this.withLifecycleOperation(() =>
+      this.sessionRegistry.listLiveActive(
+        worktreeId,
+        (kind) => this.backendForKind(kind),
+        this.inputRepair.inputRepairs.size > 0
+      )
+    )
   }
 
   async checkServeSimAvailable(): Promise<void> {
@@ -61,7 +115,11 @@ export class EmulatorBridge {
     worktreeId: string,
     info: EmulatorSessionInfo,
     options: { managed?: boolean; backend?: EmulatorBackendKind } = {}
-  ): string[] {
+  ): { worktreeId: string; previousStreamUrl: string }[] {
+    this.inputRepair.assertDeviceNotRepairing(
+      this.sessionRegistry.getActiveSessionKey(worktreeId) ?? undefined
+    )
+    this.inputRepair.assertDeviceUsable(info.deviceUdid)
     return this.sessionRegistry.registerActive(worktreeId, info, options)
   }
 
@@ -78,6 +136,9 @@ export class EmulatorBridge {
   }
 
   unregisterActiveEmulator(worktreeId: string): void {
+    this.inputRepair.assertDeviceNotRepairing(
+      this.sessionRegistry.getActiveSessionKey(worktreeId) ?? undefined
+    )
     this.sessionRegistry.unregisterWorktree(worktreeId)
   }
 
@@ -99,7 +160,7 @@ export class EmulatorBridge {
     )
   }
 
-  async getReusableActiveForWorktree(
+  getReusableActiveForWorktree(
     worktreeId: string,
     device?: string
   ): Promise<EmulatorSessionInfo | null> {
@@ -125,133 +186,63 @@ export class EmulatorBridge {
     return this.stopActiveForWorktreeInternal(worktreeId, { ...options, managedOnly: true })
   }
 
-  private async stopActiveForWorktreeInternal(
+  private stopActiveForWorktreeInternal(
     worktreeId: string,
     options: { shutdownDevice?: boolean; managedOnly?: boolean } = {}
   ): Promise<string | null> {
-    const key = this.sessionRegistry.getActiveSessionKey(worktreeId)
-    if (!key) {
-      return null
-    }
-    const session = this.sessionRegistry.getSession(key)
-    this.sessionRegistry.unregisterWorktree(worktreeId)
-    if (!session || (options.managedOnly && !session.managed)) {
-      return null
-    }
-    if (this.sessionRegistry.hasActiveWorktreeForSession(key)) {
-      return session.deviceUdid
-    }
-    const backend = this.backendForKind(session.backend)
-    if (!backend) {
-      return null
-    }
-    const sessionInfo = this.sessionRegistry.toSessionInfo(session)
-    try {
-      await this.startLeases.cleanupWhenIdle(
-        backend,
-        sessionInfo,
-        (info) => this.sessionRegistry.hasActiveWorktreeForSession(info.deviceUdid),
-        {
-          includeOrphaned: !options.managedOnly,
-          shutdownDevice: options.shutdownDevice
-        }
-      )
-    } catch (error) {
-      this.sessionRegistry.restoreIfUnchanged(worktreeId, session)
-      throw error
-    }
-    if (!this.sessionRegistry.hasActiveWorktreeForSession(key)) {
-      this.sessionRegistry.clearSessionAndWorktrees(key)
-    }
-    return session.deviceUdid
+    return stopActiveWorkspace(
+      worktreeId,
+      options,
+      this.sessionRegistry,
+      this.inputRepair,
+      this.startLeases,
+      (kind) => this.backendForKind(kind)
+    )
   }
 
   async shutdownActiveManagedForWorktree(worktreeId: string): Promise<string | null> {
     return this.stopActiveManagedForWorktree(worktreeId, { shutdownDevice: true })
   }
 
-  async tap(x: number, y: number, opts?: EmulatorTargetOpts): Promise<void> {
-    const { backend, device } = await this.resolveTarget(opts)
-    await backend.tap(device, x, y)
+  tap(x: number, y: number, opts?: EmulatorTargetOpts) {
+    return this.controls.tap(x, y, opts)
   }
-
-  async gesture(points: EmulatorGesturePoint[], opts?: EmulatorTargetOpts): Promise<void> {
-    if (points.length === 0) {
-      return
-    }
-    const { backend, device } = await this.resolveTarget(opts)
-    const udid = await backend.resolveDeviceId(device)
-    const wsUrl = this.sessionRegistry.getSession(udid)?.wsUrl ?? null
-    await backend.gesture(udid, points, wsUrl)
+  gesture(points: EmulatorGesturePoint[], opts?: EmulatorTargetOpts) {
+    return this.controls.gesture(points, opts)
   }
-
-  async type(text: string, opts?: EmulatorTargetOpts): Promise<void> {
-    const { backend, device } = await this.resolveTarget(opts)
-    await backend.type(device, text)
+  type(text: string, opts?: EmulatorTargetOpts) {
+    return this.controls.type(text, opts)
   }
-
-  async button(name: string, opts?: EmulatorTargetOpts): Promise<void> {
-    const { backend, device } = await this.resolveTarget(opts)
-    await backend.button(device, name)
+  button(name: string, opts?: EmulatorTargetOpts) {
+    return this.controls.button(name, opts)
   }
-
-  async rotate(orientation: string, opts?: EmulatorTargetOpts): Promise<void> {
-    const { backend, device } = await this.resolveTarget(opts)
-    await backend.rotate(device, orientation)
+  rotate(orientation: string, opts?: EmulatorTargetOpts) {
+    return this.controls.rotate(orientation, opts)
   }
-
-  async exec(command: string, opts?: EmulatorTargetOpts): Promise<unknown> {
-    const { backend, device } = await this.resolveTarget(opts)
-    return backend.exec(device, command)
+  exec(command: string, opts?: EmulatorTargetOpts) {
+    return this.controls.exec(command, opts)
   }
-
-  async accessibilityTree(opts?: EmulatorTargetOpts): Promise<unknown> {
-    return this.runCapability('accessibilityTree', opts, async (backend, device) => {
-      if (backend.kind !== 'ios') {
-        return backend.accessibilityTree!(device)
-      }
-      const udid = await backend.resolveDeviceId(device)
-      const worktreeId = opts?.worktreeId
-      // Explicit device reads must work without an active workspace attachment.
-      const session =
-        (worktreeId ? this.getActiveForWorktree(worktreeId) : null) ??
-        this.sessionRegistry.getSession(udid)
-      if (worktreeId && session && session.deviceUdid !== udid) {
-        throw new EmulatorError(
-          'emulator_no_active',
-          `iOS simulator ${udid} is not active for this worktree (active: ${session.deviceUdid}); attach the requested simulator first.`
-        )
-      }
-      // Older registered sessions may lack the AX URL derived for fresh sessions.
-      const axUrl = session?.axUrl ?? deriveAxUrlFromStreamUrl(session?.streamUrl)
-      return backend.accessibilityTree!(udid, axUrl)
-    })
+  accessibilityTree(opts?: EmulatorTargetOpts) {
+    return this.controls.accessibilityTree(opts)
   }
-
-  /** Renderers name only a device; main resolves its registered helper so they cannot pick hosts. */
-  getIosVideoStreamUrl(deviceUdid: string): string | null {
-    return this.sessionRegistry.getIosVideoStreamUrl(deviceUdid)
+  getIosVideoStreamUrl(deviceUdid: string) {
+    return this.controls.getIosVideoStreamUrl(deviceUdid)
   }
-
-  async runCapability<T>(
+  runCapability<T>(
     capability: keyof EmulatorBackendCapabilities,
     opts: EmulatorTargetOpts | undefined,
-    run: (backend: EmulatorBackend, deviceId: string) => Promise<T>
-  ): Promise<T> {
-    const { backend, device } = await this.resolveTarget(opts)
-    if (!backend.capabilities[capability]) {
-      throw new EmulatorError(
-        'emulator_unsupported',
-        `${capability} is not supported by the ${backend.kind} emulator backend`
-      )
-    }
-    return run(backend, device)
+    run: (backend: EmulatorBackend, device: string) => Promise<T>
+  ) {
+    return this.controls.runCapability(capability, opts, run)
   }
 
-  async acquireHelperForDevice(device: string): Promise<EmulatorStartLease> {
-    const backend = await this.backendForDevice(device)
-    return this.startLeases.acquire(backend, device, (info) =>
-      this.sessionRegistry.hasActiveWorktreeForSession(info.deviceUdid)
+  acquireHelperForDevice(device: string): Promise<EmulatorStartLease> {
+    return acquireEmulatorHelper(
+      this.startLeases,
+      this.sessionRegistry,
+      this.inputRepair,
+      (value) => this.backendForDevice(value),
+      device
     )
   }
 
@@ -263,34 +254,34 @@ export class EmulatorBridge {
     return this.stopTarget(device, worktreeId, true)
   }
 
-  private async stopTarget(
+  private stopTarget(
     device: string | undefined,
     worktreeId: string | undefined,
     shutdown: boolean
   ): Promise<string> {
-    if (!device && worktreeId) {
-      const stopped = await this.stopActiveForWorktree(worktreeId, { shutdownDevice: shutdown })
-      if (!stopped) {
-        throw new EmulatorError(
-          'emulator_no_active',
-          'No active emulator for this worktree — use orca emulator attach or open the pane'
-        )
-      }
-      return stopped
-    }
-    const { backend, device: targetDevice } = await this.resolveTarget({ device, worktreeId })
-    const udid = await backend.resolveDeviceId(targetDevice)
-    return stopTargetSession(this.sessionRegistry, this.startLeases, backend, udid, shutdown)
+    return stopEmulatorTarget(
+      this,
+      this.sessionRegistry,
+      this.startLeases,
+      this.inputRepair,
+      (opts) => this.resolveTarget(opts),
+      device,
+      worktreeId,
+      shutdown
+    )
   }
 
   hasLiveManagedSessions(): Promise<boolean> {
-    return this.sessionRegistry.pruneGoneManagedSessions((kind) => this.backendForKind(kind))
+    return this.inputRepair.hasLiveManagedSessions(() =>
+      this.sessionRegistry.pruneGoneManagedSessions((kind) => this.backendForKind(kind))
+    )
   }
 
-  destroyAllSessions(options?: { deadline?: number; signal?: AbortSignal }): Promise<void> {
-    return destroySessions(
+  destroyAllSessions(options: { deadline?: number; signal?: AbortSignal } = {}): Promise<void> {
+    return closeAndDestroyEmulatorSessions(
       this.sessionRegistry,
       this.startLeases,
+      this.inputRepair,
       (kind) => this.backendForKind(kind),
       this.backends,
       options

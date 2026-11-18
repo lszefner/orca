@@ -10,24 +10,26 @@ export function registerContentCreationIpcBridge(
   isRuntimeEnvironmentActive: () => boolean
 ): void {
   const unsubscribeEmulatorAutoAttach = window.api.emulator?.onAutoAttach(
-    ({ worktreeId, info }) => {
+    ({ worktreeId, info, previousStreamUrl, repairError }) => {
       if (isRuntimeEnvironmentActive()) {
         return
       }
-      if (isManualSimulatorLaunchPending(worktreeId)) {
+      if (!previousStreamUrl && isManualSimulatorLaunchPending(worktreeId)) {
         // Why: manual launches pre-attach so the ready pane opens in the right split, not as a hidden tab in this group.
         rememberPrelaunchedSimulatorSession(worktreeId, info)
         return
       }
-      ensureSimulatorTab(worktreeId, {
-        surfacePane: false,
-        executionHostId: LOCAL_EXECUTION_HOST_ID
-      })
+      if (!previousStreamUrl) {
+        ensureSimulatorTab(worktreeId, {
+          surfacePane: false,
+          executionHostId: LOCAL_EXECUTION_HOST_ID
+        })
+      }
       // A watcher can find an already-mounted simulator; publish stream info without reattaching it.
       window.setTimeout(() => {
         window.dispatchEvent(
           new CustomEvent('orca:emulator-auto-attach', {
-            detail: { worktreeId, info }
+            detail: { worktreeId, info, previousStreamUrl, repairError }
           })
         )
       }, 0)

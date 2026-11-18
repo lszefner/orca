@@ -192,4 +192,106 @@ describe('useEmulatorPaneSession', () => {
     expect(latest?.isLive).toBe(true)
     expect(latest?.previewUrl).toBe('http://127.0.0.1:3200/stream.mjpeg')
   })
+  it('ignores an outdated repaired stream after the session has changed', async () => {
+    await act(async () => root.render(<AutoAttachProbe />))
+    await flushEffects()
+    const publish = (streamUrl: string) =>
+      window.dispatchEvent(
+        new CustomEvent('orca:emulator-auto-attach', {
+          detail: {
+            worktreeId: WORKTREE_ID,
+            previousStreamUrl: 'http://127.0.0.1:3100/stream.mjpeg',
+            info: { deviceUdid: 'device-a', streamUrl, wsUrl: 'ws://control' }
+          }
+        })
+      )
+    await act(async () => {
+      publish('http://127.0.0.1:3200/stream.mjpeg')
+    })
+    expect(latest?.previewUrl).toBe('http://127.0.0.1:3200/stream.mjpeg')
+    await act(async () => {
+      publish('http://127.0.0.1:3300/stream.mjpeg')
+    })
+    expect(latest?.previewUrl).toBe('http://127.0.0.1:3200/stream.mjpeg')
+  })
+  it('applies a repaired stream while the same simulator is being reattached', async () => {
+    vi.spyOn(emulatorPreferences, 'supportsEmulatorOpeningPreferences').mockResolvedValue(true)
+    await act(async () => root.render(<AutoAttachProbe />))
+    await flushEffects()
+    let pending: Promise<void> | undefined
+    await act(async () => {
+      pending = latest?.attach('device-a')
+    })
+    await flushEffects()
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('orca:emulator-auto-attach', {
+          detail: {
+            worktreeId: WORKTREE_ID,
+            previousStreamUrl: 'http://127.0.0.1:3100/stream.mjpeg',
+            info: {
+              deviceUdid: 'device-a',
+              streamUrl: 'http://127.0.0.1:3200/stream.mjpeg',
+              wsUrl: 'ws://control'
+            }
+          }
+        })
+      )
+    })
+    expect(latest?.previewUrl).toBe('http://127.0.0.1:3200/stream.mjpeg')
+    await act(async () => {
+      attachDeferred.resolve({
+        attached: true,
+        info: {
+          deviceUdid: 'device-a',
+          displayName: 'iPhone A',
+          streamUrl: 'http://127.0.0.1:3200/stream.mjpeg',
+          wsUrl: 'ws://control'
+        }
+      })
+      await pending
+    })
+  })
+
+  it('shows a shared repair failure and accepts a later recovery without losing the device', async () => {
+    await act(async () => root.render(<AutoAttachProbe />))
+    await flushEffects()
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('orca:emulator-auto-attach', {
+          detail: {
+            worktreeId: WORKTREE_ID,
+            previousStreamUrl: 'http://127.0.0.1:3100/stream.mjpeg',
+            repairError: 'Connect again to recover.',
+            info: {
+              deviceUdid: 'device-a',
+              streamUrl: 'http://127.0.0.1:3100/stream.mjpeg',
+              wsUrl: 'ws://old'
+            }
+          }
+        })
+      )
+    })
+    expect(latest?.isLive).toBe(false)
+    expect(latest?.error).toBe('Connect again to recover.')
+    expect(latest?.selectedUdid).toBe('device-a')
+    await act(async () => {
+      window.dispatchEvent(
+        new CustomEvent('orca:emulator-auto-attach', {
+          detail: {
+            worktreeId: WORKTREE_ID,
+            previousStreamUrl: 'http://127.0.0.1:3100/stream.mjpeg',
+            info: {
+              deviceUdid: 'device-a',
+              streamUrl: 'http://127.0.0.1:3200/stream.mjpeg',
+              wsUrl: 'ws://new'
+            }
+          }
+        })
+      )
+    })
+    expect(latest?.isLive).toBe(true)
+    expect(latest?.error).toBeNull()
+    expect(latest?.previewUrl).toBe('http://127.0.0.1:3200/stream.mjpeg')
+  })
 })
