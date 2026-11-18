@@ -291,6 +291,72 @@ test('separate workspace panes keep their selected iOS simulator', async ({
       )
       .toBe(true)
     await screenB.screenshot({ path: testInfo.outputPath('workspace-b-after-restart.png') })
+    await switchToWorktree(orcaPage, first)
+    const listSession = async (worktree: string, device: string) => {
+      const result = await orcaCliResult<{
+        sessions: { deviceUdid: string; helperPid?: number; streamUrl: string }[]
+      }>(userData, ['emulator', 'list', '--worktree', `id:${worktree}`])
+      const session = result.sessions.find((item) => item.deviceUdid === device)
+      if (!session?.helperPid) {
+        throw new Error(`No owned helper found for ${device}`)
+      }
+      return session
+    }
+    const beforeA = await listSession(first, deviceA)
+    const beforeB = await listSession(second, deviceB)
+    console.log(`Injecting synthetic input-blocked flag on owned simulator ${deviceA}`)
+    await simctl('spawn', deviceA, 'notifyutil', '-s', 'com.apple.coredevice.dtuhidd.active', '1')
+    const paneA = orcaPage.locator('[data-emulator-pane]').filter({ visible: true })
+    const repair = paneA.getByRole('button', { name: 'Repair input' })
+    await expect
+      .poll(
+        async () => {
+          await clickSearch(screenA, await waitForSearch(userData, first))
+          return repair.isVisible()
+        },
+        { timeout: 30_000, intervals: [6000] }
+      )
+      .toBe(true)
+    await paneA.screenshot({ path: testInfo.outputPath('input-blocked-before.png') })
+    await repair.click()
+    const dialog = orcaPage.getByRole('dialog', { name: 'Repair simulator input?' })
+    await expect(dialog).toContainText(deviceA)
+    await expect(dialog).toContainText(nameA)
+    await expect(dialog).toContainText('closes running apps')
+    await expect(dialog).toContainText('Unsaved app state may be lost')
+    await dialog.screenshot({ path: testInfo.outputPath('input-repair-confirmation.png') })
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).not.toBeVisible()
+    expect(
+      await simctl('spawn', deviceA, 'notifyutil', '-g', 'com.apple.coredevice.dtuhidd.active')
+    ).toMatch(/ 1$/)
+    expect(await listSession(first, deviceA)).toMatchObject(beforeA)
+    await waitForValue(userData, first, 'wifi')
+    await repair.click()
+    await dialog.getByRole('button', { name: 'Repair input' }).click()
+    await expect(dialog).not.toBeVisible()
+    await expect(
+      paneA.getByText('The helper reconnected. Try tapping and typing in the simulator.')
+    ).toBeVisible({ timeout: 120_000 })
+    expect(
+      await simctl('spawn', deviceA, 'notifyutil', '-g', 'com.apple.coredevice.dtuhidd.active')
+    ).toMatch(/ 0$/)
+    const afterA = await listSession(first, deviceA)
+    expect(afterA.helperPid).not.toBe(beforeA.helperPid)
+    expect(await listSession(second, deviceB)).toMatchObject(beforeB)
+    await simctl('launch', deviceA, 'com.apple.Preferences')
+    await clickSearch(screenA, await waitForSearch(userData, first))
+    await orcaPage.keyboard.type('repairproof', { delay: 100 })
+    await waitForValue(userData, first, 'repairproof')
+    await paneA.screenshot({ path: testInfo.outputPath('input-repair-after.png') })
+    await simctl('io', deviceA, 'screenshot', testInfo.outputPath('input-repair-a.png'))
+    await switchToWorktree(orcaPage, second)
+    await waitForValue(userData, second, 'displaycli')
+    await clickSearch(screenB, await waitForSearch(userData, second))
+    await orcaPage.keyboard.type('more', { delay: 100 })
+    await waitForValue(userData, second, 'more')
+    await simctl('io', deviceB, 'screenshot', testInfo.outputPath('input-repair-b.png'))
+    await waitForValue(userData, first, 'repairproof')
   } finally {
     await cleanupSimulators(owned)
   }
