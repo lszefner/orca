@@ -1,4 +1,7 @@
 import { spawnProcess } from '@orca/process-host'
+import { stopOwnedSimulatorChild } from './serve-sim-child-stop'
+import { setOwnedSimulatorInputPaused } from './serve-sim-input-pause'
+import { OWNED_SIMULATOR_SERVER } from './serve-sim-owned-server'
 import { randomUUID } from 'node:crypto'
 import type { ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -6,7 +9,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EmulatorError } from './emulator-errors'
-import { SERVE_SIM_OWNED_SERVER } from './serve-sim-owned-server'
 import { getServeSimEnv, type ServeSimExecutable } from './serve-sim-execution'
 import type { EmulatorSessionInfo } from './emulator-types'
 
@@ -95,7 +97,7 @@ export class ServeSimOwnedSessions {
       const token = randomUUID()
       child = spawnProcess({
         program: executable.command,
-        args: ['-e', SERVE_SIM_OWNED_SERVER, middleware, udid, token],
+        args: ['-e', OWNED_SIMULATOR_SERVER, middleware, udid, token],
         env: { ...getServeSimEnv(executable), TMPDIR: stateRoot },
         stdio: ['pipe', 'pipe', 'pipe']
       })
@@ -185,7 +187,7 @@ export class ServeSimOwnedSessions {
     } catch (error) {
       if (child && child.pid && child.exitCode === null && child.signalCode === null) {
         try {
-          await this.stopChild(child)
+          await stopOwnedSimulatorChild(child)
         } catch (stopError) {
           const root = stateRoot
           child.once('exit', () => {
@@ -241,6 +243,27 @@ export class ServeSimOwnedSessions {
     return session.stateRoot
   }
 
+  async pauseInput(info: EmulatorSessionInfo): Promise<void> {
+    await this.setInputPaused(info, true)
+  }
+
+  async resumeInput(info: EmulatorSessionInfo): Promise<void> {
+    if (this.owns(info)) {
+      await this.setInputPaused(info, false)
+    }
+  }
+
+  private async setInputPaused(info: EmulatorSessionInfo, paused: boolean): Promise<void> {
+    const session = this.sessions.get(info.deviceUdid)
+    if (!session || !this.owns(info) || !session.child.stdin || !session.child.stdout) {
+      throw new EmulatorError(
+        'emulator_no_active',
+        'Simulator helper changed before input could be updated.'
+      )
+    }
+    await setOwnedSimulatorInputPaused(session.child, paused)
+  }
+
   async stop(udid: string, helperPid?: number, shutdown?: () => Promise<void>): Promise<void> {
     const session = this.sessions.get(udid)
     if (!session) {
@@ -261,7 +284,7 @@ export class ServeSimOwnedSessions {
     session.stopping = true
     session.stopInProgress = true
     try {
-      await this.stopChild(session.child)
+      await stopOwnedSimulatorChild(session.child)
       if (shutdown) {
         await shutdown()
       }
@@ -278,25 +301,5 @@ export class ServeSimOwnedSessions {
     } finally {
       session.stopInProgress = false
     }
-  }
-
-  private async stopChild(child: ChildProcess): Promise<void> {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      return
-    }
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(
-        () => reject(new Error('Simulator helper did not exit; ownership retained.')),
-        5_000
-      )
-      child.once('exit', () => {
-        clearTimeout(timer)
-        resolve()
-      })
-      if (!child.kill()) {
-        clearTimeout(timer)
-        reject(new Error('Could not stop simulator helper; ownership retained.'))
-      }
-    })
   }
 }

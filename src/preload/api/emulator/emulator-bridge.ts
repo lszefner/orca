@@ -92,6 +92,8 @@ export const emulatorApi = {
   onAutoAttach: (
     callback: (data: {
       worktreeId: string
+      previousStreamUrl?: string
+      repairError?: string
       info: { deviceUdid: string; streamUrl: string; wsUrl: string; axUrl?: string }
     }) => void
   ): (() => void) => {
@@ -99,6 +101,8 @@ export const emulatorApi = {
       _event: Electron.IpcRendererEvent,
       data: {
         worktreeId: string
+        previousStreamUrl?: string
+        repairError?: string
         info: { deviceUdid: string; streamUrl: string; wsUrl: string; axUrl?: string }
       }
     ) => callback(data)
