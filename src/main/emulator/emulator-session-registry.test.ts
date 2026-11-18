@@ -17,7 +17,10 @@ describe('workspace emulator generation', () => {
     expect(registry.generationForDevice(info.deviceUdid)).toBe(first)
     expect(
       registry.registerActive('a', { ...info, instanceId: 'second' }, { managed: true })
-    ).toEqual(['a', 'b'])
+    ).toEqual([
+      { worktreeId: 'a', previousStreamUrl: 'scrcpy://emulator-5554' },
+      { worktreeId: 'b', previousStreamUrl: 'scrcpy://emulator-5554' }
+    ])
     expect(registry.isCurrentOwner('b', info.deviceUdid, first)).toBe(false)
     expect(registry.getActiveForWorktree('b')?.instanceId).toBe('second')
   })
