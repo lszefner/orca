@@ -1,4 +1,4 @@
-import { defineMethod } from '../../core'
+import { defineMethod, type RpcContext } from '../../core'
 import path from 'node:path'
 import { z } from 'zod'
 import {
@@ -16,6 +16,8 @@ import {
   ListParams,
   LogcatParams,
   PermissionsParams,
+  PrepareInputRepairParams,
+  RepairInputParams,
   RotateParams,
   ShutdownParams,
   TapParams,
@@ -32,6 +34,12 @@ const InstallParams = z.object({
   emulator: z.string().optional(),
   worktree: z.string().optional()
 })
+
+function requireLocalDesktop(context: RpcContext): void {
+  if (context.caller?.kind !== 'desktop' || context.plugin) {
+    throw new Error('Input repair is available only from this computer’s Orca window.')
+  }
+}
 
 export const EMULATOR_METHODS = [
   defineMethod({
@@ -75,6 +83,24 @@ export const EMULATOR_METHODS = [
     permission: 'workspace',
     params: WorktreeParam,
     handler: async (params, { runtime }) => runtime.emulatorCheckInput(params)
+  }),
+  defineMethod({
+    name: 'emulator.prepareInputRepair',
+    permission: 'workspace',
+    params: PrepareInputRepairParams,
+    handler: async (params, context) => {
+      requireLocalDesktop(context)
+      return context.runtime.emulatorPrepareInputRepair(params)
+    }
+  }),
+  defineMethod({
+    name: 'emulator.repairInput',
+    permission: 'workspace',
+    params: RepairInputParams,
+    handler: async (params, context) => {
+      requireLocalDesktop(context)
+      return context.runtime.emulatorRepairInput(params)
+    }
   }),
   defineMethod({
     name: 'emulator.rotate',

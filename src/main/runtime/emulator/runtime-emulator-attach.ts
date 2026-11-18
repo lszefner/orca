@@ -34,7 +34,8 @@ export class RuntimeEmulatorAttach {
     private readonly notify: (
       worktreeId: string,
       info: EmulatorSessionInfo,
-      focus?: boolean
+      focus?: boolean,
+      previousStreamUrl?: string
     ) => void
   ) {}
 
@@ -86,6 +87,8 @@ export class RuntimeEmulatorAttach {
         const active = await bridge.getReusableActiveForWorktree(worktreeId)
         assertCurrent()
         if (active) {
+          await bridge.assertAttachAllowed(worktreeId, active.deviceUdid)
+          assertCurrent()
           this.notify(worktreeId, active, params.focus)
           return { attached: true, info: active }
         }
@@ -130,6 +133,21 @@ export class RuntimeEmulatorAttach {
         )
       }
       if (worktreeId) {
+        const recovered = await bridge.recoverInputSession(
+          worktreeId,
+          device,
+          (id, info, previousStreamUrl) => this.notify(id, info, false, previousStreamUrl)
+        )
+        if (recovered) {
+          assertCurrent()
+          remember()
+          return { attached: true, info: recovered.info }
+        }
+      }
+      assertCurrent()
+      await bridge.assertAttachAllowed(worktreeId, device)
+      assertCurrent()
+      if (worktreeId) {
         const reusable = await bridge.getReusableActiveForWorktree(worktreeId, device)
         assertCurrent()
         if (reusable) {
@@ -165,10 +183,10 @@ export class RuntimeEmulatorAttach {
       const generation = bridge.emulatorGeneration(info.deviceUdid)
       for (const owner of affected ?? []) {
         if (
-          owner !== worktreeId &&
-          bridge.isCurrentEmulatorOwner(owner, info.deviceUdid, generation)
+          owner.worktreeId !== worktreeId &&
+          bridge.isCurrentEmulatorOwner(owner.worktreeId, info.deviceUdid, generation)
         ) {
-          this.notify(owner, info)
+          this.notify(owner.worktreeId, info, false, owner.previousStreamUrl)
         }
       }
       await lease.release()

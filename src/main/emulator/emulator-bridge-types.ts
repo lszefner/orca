@@ -8,6 +8,7 @@ export type EmulatorSessionState = {
   pid?: number
   managed: boolean
   initialized: boolean
+  needsInputRecovery?: boolean
   backend: EmulatorBackendKind
   streamCodec: EmulatorStreamCodec
 }
