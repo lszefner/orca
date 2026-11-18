@@ -18,35 +18,31 @@ export class EmulatorSessionCensus {
       return
     }
     const info = this.registry.toSessionInfo(session)
-    void this.inputRepair
-      .withLifecycleOperation(async () => {
-        this.inputRepair.assertDeviceNotRepairing(info.deviceUdid)
-        await this.leases.cleanupWhenIdle(backend, info, () => false, {
-          force: true,
-          validate: () => {
-            this.inputRepair.assertDeviceNotRepairing(info.deviceUdid)
-            if (
-              this.registry.getSession(info.deviceUdid) !== session ||
-              session.needsInputRecovery
-            ) {
-              throw new Error('The emulator changed during device census.')
-            }
-            if (kind === 'android') {
-              const owned = backend.ownedSessionInfo?.(info.deviceUdid)
-              if (owned && (!info.instanceId || owned.instanceId !== info.instanceId)) {
-                throw new Error('The Android emulator stream changed during device census.')
-              }
-              this.registry.clearIfUnchanged(info.deviceUdid, session)
-              if (!owned) {
-                throw new Error('The Android emulator stream is already gone.')
-              }
-              return
+    const cleanup = async () => {
+      await this.leases.cleanupWhenIdle(backend, info, () => false, {
+        force: true,
+        validate: () => {
+          if (this.registry.getSession(info.deviceUdid) !== session || session.needsInputRecovery) {
+            throw new Error('The emulator changed during device census.')
+          }
+          if (kind === 'android') {
+            const owned = backend.ownedSessionInfo?.(info.deviceUdid)
+            if (owned && (!info.instanceId || owned.instanceId !== info.instanceId)) {
+              throw new Error('The Android emulator stream changed during device census.')
             }
             this.registry.clearIfUnchanged(info.deviceUdid, session)
+            if (!owned) {
+              throw new Error('The Android emulator stream is already gone.')
+            }
+            return
           }
-        })
+          this.registry.clearIfUnchanged(info.deviceUdid, session)
+        }
       })
-      .catch(() => {})
+    }
+    const pending =
+      kind === 'ios' ? this.inputRepair.withDeviceCensus(info.deviceUdid, cleanup) : cleanup()
+    void pending.catch(() => {})
   }
 
   listActiveSessions(worktreeId?: string) {

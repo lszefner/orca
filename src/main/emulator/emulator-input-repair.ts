@@ -10,6 +10,7 @@ import type { IosEmulatorBackend } from './backends/ios-emulator-backend'
 import type { EmulatorBackend } from './backends/emulator-backend'
 import { readDeviceHubInputState } from './simulator-device-hub-input'
 import { createInputRepairPublisher } from './simulator-input-repair-publication'
+import { withSimulatorCensusFence } from './simulator-census-fence'
 
 export type InputRepairPublication = (
   worktreeId: string,
@@ -54,6 +55,11 @@ export class EmulatorInputRepair {
     } finally {
       this.lifecycleOperations--
     }
+  }
+
+  withDeviceCensus<T>(udid: string, operation: () => Promise<T>): Promise<T> {
+    this.assertOpen()
+    return withSimulatorCensusFence(this.inputRepairs, udid, operation)
   }
 
   hasLiveManagedSessions(census: () => Promise<boolean>): Promise<boolean> {

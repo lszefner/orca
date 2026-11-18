@@ -138,6 +138,59 @@ describe('input repair session ownership', () => {
     }
   })
 
+  it('allows iOS repair while an unrelated Android census cleanup waits for its lease', async () => {
+    const owns = vi.spyOn(IosEmulatorBackend.prototype, 'ownsSession').mockReturnValue(true)
+    const repair = vi.spyOn(IosEmulatorBackend.prototype, 'repairInput').mockResolvedValue(null)
+    const bridge = new EmulatorBridge()
+    const ios = bridge.listBackends().find((backend) => backend.kind === 'ios')!
+    const android = bridge.listBackends().find((backend) => backend.kind === 'android')!
+    const androidInfo = {
+      ...session('emulator-5554'),
+      backend: 'android' as const,
+      instanceId: 'android-old'
+    }
+    ios.listRunningDeviceIds = vi.fn().mockResolvedValue(['device-1'])
+    vi.spyOn(android, 'listRunningDeviceIds').mockResolvedValue([])
+    vi.spyOn(android, 'ownsDevice').mockResolvedValue(true)
+    vi.spyOn(android, 'resolveDeviceId').mockResolvedValue('emulator-5554')
+    vi.spyOn(android, 'startSession').mockResolvedValue(androidInfo)
+    vi.spyOn(android, 'ownedSessionInfo').mockReturnValue(androidInfo)
+    vi.spyOn(android, 'stopHelperForDevice').mockResolvedValue()
+    try {
+      bridge.registerActiveEmulator('ios', session('device-1'), { managed: true })
+      bridge.registerActiveEmulator('android', androidInfo, { managed: true })
+      const lease = await bridge.acquireHelperForDevice('emulator-5554')
+      await bridge.hasLiveManagedSessions()
+      const target = bridge.captureInputRepair('ios', 'device-1', 'http://127.0.0.1:3100/device-1')
+      await expect(bridge.repairInput('ios', target)).resolves.toMatchObject({ status: 'clear' })
+      await lease.release()
+    } finally {
+      owns.mockRestore()
+      repair.mockRestore()
+    }
+  })
+
+  it('keeps a same-device census fenced until its pending cleanup settles', async () => {
+    const owns = vi.spyOn(IosEmulatorBackend.prototype, 'ownsSession').mockReturnValue(true)
+    const bridge = new EmulatorBridge()
+    const ios = bridge.listBackends().find((backend) => backend.kind === 'ios')!
+    ios.listRunningDeviceIds = vi.fn().mockResolvedValue([])
+    vi.spyOn(ios, 'ownsDevice').mockResolvedValue(true)
+    vi.spyOn(ios, 'resolveDeviceId').mockResolvedValue('device-1')
+    vi.spyOn(ios, 'startSession').mockResolvedValue(session('device-1'))
+    vi.spyOn(ios, 'stopHelperForDevice').mockResolvedValue()
+    try {
+      bridge.registerActiveEmulator('ios', session('device-1'), { managed: true })
+      const target = bridge.captureInputRepair('ios', 'device-1', 'http://127.0.0.1:3100/device-1')
+      const lease = await bridge.acquireHelperForDevice('device-1')
+      await bridge.hasLiveManagedSessions()
+      await expect(bridge.repairInput('ios', target)).rejects.toThrow('operation is in progress')
+      await lease.release()
+    } finally {
+      owns.mockRestore()
+    }
+  })
+
   it('fences the repaired device while leaving other sessions usable', async () => {
     const owns = vi.spyOn(IosEmulatorBackend.prototype, 'ownsSession').mockReturnValue(true)
     let release: ((value: null) => void) | undefined
