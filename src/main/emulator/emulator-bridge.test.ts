@@ -47,7 +47,8 @@ vi.mock('./serve-sim-helper-processes', () => ({
 }))
 
 vi.mock('./simulator-device-hub-input', () => ({
-  assertSimulatorInputNotShadowedByDeviceHub: assertInputNotShadowedMock
+  assertSimulatorInputNotShadowedByDeviceHub: assertInputNotShadowedMock,
+  readDeviceHubInputState: vi.fn(async () => 'clear')
 }))
 
 vi.mock('./simulator-app-visibility', () => ({
@@ -198,7 +199,7 @@ describe('EmulatorBridge helper ownership', () => {
     finish(session('device-1'))
     await starting
     expect(await result).toContain('deadline expired')
-    expect(stop).toHaveBeenCalledOnce()
+    expect(stop).not.toHaveBeenCalled()
   })
 
   it('stops a workspace association without an asynchronous device lookup', async () => {
@@ -280,8 +281,8 @@ describe('EmulatorBridge helper ownership', () => {
     startDone(replacement)
     const lease = await starting
     expect(bridge.registerActiveEmulator('wt-1', replacement, { managed: true })).toEqual([
-      'wt-1',
-      'wt-2'
+      { worktreeId: 'wt-1', previousStreamUrl: old.streamUrl },
+      { worktreeId: 'wt-2', previousStreamUrl: old.streamUrl }
     ])
     await lease.release()
     expect(bridge.getActiveForWorktree('wt-2')?.instanceId).toBe('new')
@@ -518,11 +519,15 @@ describe('RuntimeEmulatorCommands attach lifecycle', () => {
     await commands.emulatorAttach({ worktree: 'wt-1', device: 'device-1', focus: true })
     expect(send).toHaveBeenCalledWith('ui:emulatorAutoAttach', {
       worktreeId: 'wt-2',
-      info: replacement
+      info: replacement,
+      previousStreamUrl: old.streamUrl,
+      repairError: undefined
     })
     expect(send).toHaveBeenCalledWith('ui:emulatorAutoAttach', {
       worktreeId: 'wt-1',
-      info: replacement
+      info: replacement,
+      previousStreamUrl: undefined,
+      repairError: undefined
     })
     expect(send).toHaveBeenCalledWith('emulator:pane-focus', { worktreeId: 'wt-1' })
     expect(send).not.toHaveBeenCalledWith('emulator:pane-focus', { worktreeId: 'wt-2' })
@@ -561,10 +566,10 @@ describe('RuntimeEmulatorCommands attach lifecycle', () => {
       getSettings: () => ({ mobileEmulatorEnabled: true })
     })
     await commands.emulatorAttach({ worktree: 'wt-1', device: 'device-1' })
-    expect(send).not.toHaveBeenCalledWith('ui:emulatorAutoAttach', {
-      worktreeId: 'wt-2',
-      info: replacement
-    })
+    expect(send).not.toHaveBeenCalledWith(
+      'ui:emulatorAutoAttach',
+      expect.objectContaining({ worktreeId: 'wt-2', info: replacement })
+    )
   })
 
   it('publishes the shared replacement before a superseded requester releases its lease', async () => {
@@ -607,10 +612,14 @@ describe('RuntimeEmulatorCommands attach lifecycle', () => {
       focus: true
     })
     await vi.waitFor(() =>
-      expect(send).toHaveBeenCalledWith('ui:emulatorAutoAttach', {
-        worktreeId: 'wt-2',
-        info: replacement
-      })
+      expect(send).toHaveBeenCalledWith(
+        'ui:emulatorAutoAttach',
+        expect.objectContaining({
+          worktreeId: 'wt-2',
+          info: replacement,
+          previousStreamUrl: old.streamUrl
+        })
+      )
     )
     await commands.emulatorAttach({ worktree: 'wt-1', device: 'missing', userInitiated: true })
     finishRelease()

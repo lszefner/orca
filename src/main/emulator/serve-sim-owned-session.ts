@@ -1,4 +1,6 @@
 import { spawnProcess } from '@orca/process-host'
+import { setOwnedSimulatorInputPaused } from './serve-sim-input-pause'
+import { OWNED_SIMULATOR_SERVER } from './serve-sim-owned-server'
 import { randomUUID } from 'node:crypto'
 import type { ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -6,11 +8,16 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { EmulatorError } from './emulator-errors'
-import { SERVE_SIM_OWNED_SERVER } from './serve-sim-owned-server'
-import { simulatorOwnershipRoot, stopOwnedSimulatorChild } from './serve-sim-owned-process'
-import { ownedSimulatorStateRoot, stopOwnedSimulatorHelpers } from './serve-sim-owned-process'
-import { stopOwnedSimulatorSession } from './serve-sim-owned-process'
-import { ownsSimulatorSession, ownsSimulatorEndpoint } from './serve-sim-owned-process'
+import {
+  simulatorOwnershipRoot,
+  stopOwnedSimulatorChild,
+  waitForOwnedSimulatorPort,
+  ownedSimulatorStateRoot,
+  stopOwnedSimulatorHelpers,
+  stopOwnedSimulatorSession,
+  ownsSimulatorSession,
+  ownsSimulatorEndpoint
+} from './serve-sim-owned-process'
 import { getServeSimEnv, type ServeSimExecutable } from './serve-sim-execution'
 import type { EmulatorSessionInfo } from './emulator-types'
 
@@ -112,37 +119,11 @@ export class ServeSimOwnedSessions {
       const token = randomUUID()
       child = spawnProcess({
         program: executable.command,
-        args: ['-e', SERVE_SIM_OWNED_SERVER, middleware, udid, token],
+        args: ['-e', OWNED_SIMULATOR_SERVER, middleware, udid, token],
         env: { ...getServeSimEnv(executable), TMPDIR: stateRoot },
         stdio: ['pipe', 'pipe', 'pipe']
       })
-      const ownedChild = child
-      const port = await new Promise<number>((resolve, reject) => {
-        let output = ''
-        let errors = ''
-        const fail = (error: Error) => {
-          clearTimeout(timer)
-          reject(error)
-        }
-        const timer = setTimeout(
-          () => fail(new Error('Timed out starting simulator helper')),
-          15_000
-        )
-        ownedChild.stderr?.on('data', (chunk: Buffer) => {
-          errors += chunk.toString()
-        })
-        ownedChild.once('error', fail)
-        ownedChild.once('exit', () => fail(new Error(errors || 'Simulator helper exited')))
-        ownedChild.stdout?.on('data', (chunk: Buffer) => {
-          output += chunk.toString()
-          const match = /(?:^|\n)ORCA_PORT:(\d+)\r?\n/.exec(output)
-          const value = Number(match?.[1])
-          if (match && Number.isInteger(value) && value > 0 && value < 65536) {
-            clearTimeout(timer)
-            resolve(value)
-          }
-        })
-      })
+      const port = await waitForOwnedSimulatorPort(child)
       assertOpen()
       if (!child.pid || child.exitCode !== null || child.signalCode !== null) {
         throw new Error('Simulator helper exited during startup')
@@ -254,6 +235,27 @@ export class ServeSimOwnedSessions {
     if (this.retainedStarts.size) {
       throw new Error('Unpublished simulator helper ownership retained; cleanup is incomplete.')
     }
+  }
+
+  async pauseInput(info: EmulatorSessionInfo): Promise<void> {
+    await this.setInputPaused(info, true)
+  }
+
+  async resumeInput(info: EmulatorSessionInfo): Promise<void> {
+    if (this.owns(info)) {
+      await this.setInputPaused(info, false)
+    }
+  }
+
+  private async setInputPaused(info: EmulatorSessionInfo, paused: boolean): Promise<void> {
+    const session = this.sessions.get(info.deviceUdid)
+    if (!session || !this.owns(info) || !session.child.stdin || !session.child.stdout) {
+      throw new EmulatorError(
+        'emulator_no_active',
+        'Simulator helper changed before input could be updated.'
+      )
+    }
+    await setOwnedSimulatorInputPaused(session.child, paused)
   }
 
   stop(

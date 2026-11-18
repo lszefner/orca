@@ -9,6 +9,7 @@ export type EmulatorSessionState = {
   instanceId?: string
   managed: boolean
   initialized: boolean
+  needsInputRecovery?: boolean
   backend: EmulatorBackendKind
   streamCodec: EmulatorStreamCodec
 }
