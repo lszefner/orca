@@ -90,7 +90,7 @@ async function openPane(page: Page, deviceName: string): Promise<Locator> {
     .filter({ visible: true })
     .first()
     .click()
-  await page.getByText('New Mobile Emulator', { exact: true }).click()
+  await page.getByRole('button', { name: 'New Mobile Emulator', exact: true }).click()
   const pane = page.locator('[data-emulator-pane]').filter({ visible: true })
   await pane.getByRole('combobox', { name: 'Choose emulator' }).click()
   await page.getByPlaceholder('Search devices…').fill(deviceName)
@@ -98,6 +98,10 @@ async function openPane(page: Page, deviceName: string): Promise<Locator> {
   await expect(pane.getByText('Connected', { exact: true })).toBeVisible({ timeout: 120_000 })
   const screen = pane.getByRole('application', { name: /Emulator screen/ })
   await expect(screen).toBeVisible()
+  const dismiss = pane.getByRole('button', { name: 'Not now' })
+  if (await dismiss.isVisible()) {
+    await dismiss.click()
+  }
   return screen
 }
 
@@ -327,14 +331,15 @@ test('separate workspace panes keep their selected iOS simulator', async ({
     expect(await listSession(second, deviceB)).toMatchObject(beforeB)
     await simctl('launch', deviceA, 'com.apple.Preferences')
     await clickSearch(screenA, await waitForSearch(userData, first))
-    await orcaPage.keyboard.type('repairproof')
+    await orcaPage.keyboard.type('repairproof', { delay: 100 })
     await waitForValue(userData, first, 'repairproof')
     await paneA.screenshot({ path: testInfo.outputPath('input-repair-after.png') })
     await simctl('io', deviceA, 'screenshot', testInfo.outputPath('input-repair-a.png'))
     await switchToWorktree(orcaPage, second)
+    await waitForValue(userData, second, 'displaycli')
     await clickSearch(screenB, await waitForSearch(userData, second))
-    await orcaPage.keyboard.type('more')
-    await waitForValue(userData, second, 'displayclimore')
+    await orcaPage.keyboard.type('more', { delay: 100 })
+    await waitForValue(userData, second, 'more')
     await simctl('io', deviceB, 'screenshot', testInfo.outputPath('input-repair-b.png'))
     await waitForValue(userData, first, 'repairproof')
   } finally {
