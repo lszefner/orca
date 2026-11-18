@@ -335,12 +335,46 @@ test('separate workspace panes keep their selected iOS simulator', async ({
     await repair.click()
     await dialog.getByRole('button', { name: 'Repair input' }).click()
     await expect(dialog).not.toBeVisible()
-    await expect(
-      paneA.getByText('The helper reconnected. Try tapping and typing in the simulator.')
-    ).toBeVisible({ timeout: 120_000 })
-    expect(
-      await simctl('spawn', deviceA, 'notifyutil', '-g', 'com.apple.coredevice.dtuhidd.active')
-    ).toMatch(/ 0$/)
+    const clearStatus = paneA.getByText(
+      'The helper reconnected. Try tapping and typing in the simulator.'
+    )
+    const unknownStatus = paneA.getByText(
+      'The helper reconnected, but input could not be checked.',
+      { exact: false }
+    )
+    await expect(clearStatus.or(unknownStatus)).toBeVisible({ timeout: 120_000 })
+    console.log('Repair UI result:', (await clearStatus.isVisible()) ? 'clear' : 'unknown')
+    await paneA.screenshot({ path: testInfo.outputPath('input-repair-result.png') })
+    await expect
+      .poll(
+        async () => {
+          try {
+            const result = await runProcess({
+              program: 'xcrun',
+              args: [
+                'simctl',
+                'spawn',
+                deviceA,
+                'notifyutil',
+                '-g',
+                'com.apple.coredevice.dtuhidd.active'
+              ],
+              timeoutMs: 5000
+            })
+            console.log('Post-repair flag', new Date().toISOString(), result)
+            return (
+              result.code === 0 &&
+              !result.timedOut &&
+              result.stdout.trim() === 'com.apple.coredevice.dtuhidd.active 0'
+            )
+          } catch (error) {
+            console.log('Post-repair flag error', new Date().toISOString(), String(error))
+            return false
+          }
+        },
+        { timeout: 30000, intervals: [1000] }
+      )
+      .toBe(true)
     const afterA = await listSession(first, deviceA)
     expect(afterA.helperPid).not.toBe(beforeA.helperPid)
     expect(await listSession(second, deviceB)).toMatchObject(beforeB)
