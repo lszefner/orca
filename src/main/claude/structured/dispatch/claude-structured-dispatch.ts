@@ -19,7 +19,8 @@ import {
   claudeDispatchInvokesSlashCommand,
   claudeDispatchRenamesSession,
   claudeDispatchMessageContent,
-  claudeDispatchRejection
+  claudeDispatchRejection,
+  claudeProjectDispatchRefusal
 } from './claude-structured-dispatch-content'
 import { withClaudeMcpSkill } from '../mcp-skills/claude-mcp-skill-session'
 import { claudeNextJoinsCompactedRequest } from '../../cli-capabilities/claude-hook-event-versions'
@@ -146,6 +147,15 @@ export async function dispatchClaudeTurn(
     content = await claudeDispatchMessageContent(input.body)
   } catch (error) {
     return { state: 'rejected', ...claudeDispatchContentRejection(error) }
+  }
+  if (session.initialization.verifyProjectAccount) {
+    const refusal = await claudeProjectDispatchRefusal(
+      session.initialization.verifyProjectAccount,
+      content
+    )
+    if (refusal) {
+      return { state: 'rejected', ...refusal }
+    }
   }
   let clientComposed = false
   try {

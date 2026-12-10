@@ -3,11 +3,14 @@ import { withSessionMcpToolsEnv } from '../../../mcp-servers/session-mcp-tools'
 import {
   followsDesktopClaudeSelection,
   prepareClaudeLaunchAccount,
+  prepareProjectClaudeLaunch,
   withClaudeLaunchAccountPin
 } from './claude-launch-account'
-import { assertStructuredAgentResolutionCurrent } from '../../../native-chat/agent-launch/structured-agent-command-resolution'
 import { activeProviderContext } from '../../../../shared/agent-session/conversation-context/agent-session-provider-context'
-import { getClaudeProfileRouter } from '../../../claude-accounts/profiles/routing/claude-profile-installed-router'
+import {
+  getClaudeProfileRouter,
+  getClaudeProjectAccounts
+} from '../../../claude-accounts/profiles/routing/claude-profile-installed-router'
 import { requireLegacyAgentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import { keptClaudeAgentAccountHome } from '../../relay/claude-kept-agent-account'
 import { claudeStructuredPermissionOptions } from './claude-structured-permission-options'
@@ -18,10 +21,9 @@ import {
 } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle-encoding'
 import type { ClaudeStructuredAuthPolicy } from '../../../claude-accounts/runtime-auth/claude-structured-auth-policy'
 import {
-  claudeChildEnvAsync,
   claudeProbeEnvAsync,
   resolveClaudeChildEnvSources,
-  type ClaudeChildEnvSources,
+  resolveClaudeStructuredInvocation,
   type ClaudeEnvDeps
 } from './claude-structured-child-env'
 import { withClaudeArtifactDefault } from './claude-artifact-env'
@@ -47,7 +49,6 @@ import {
 } from '../../../../shared/agent-session/lifecycle/rewind/agent-session-rewind'
 
 import type {
-  ClaudeStructuredInvocation,
   ClaudeStructuredLaunch,
   ClaudeStructuredSdkOptions
 } from './claude-structured-launch-types'
@@ -87,27 +88,6 @@ export type ClaudeStructuredLaunchPartDeps = {
   }) => Promise<boolean>
 }
 
-/** Share binary/env resolution with catalog probes; inherited env drift heals on refresh. */
-export async function resolveClaudeStructuredInvocation(
-  deps: ClaudeEnvDeps & Pick<ClaudeStructuredLaunchPartDeps, 'resolveAuthPolicy'>,
-  decorateEnv: (env: Record<string, string>) => Record<string, string> = (env) => env,
-  /** Already resolved by a caller that needed them earlier; read again otherwise. */
-  resolvedSources?: ClaudeChildEnvSources,
-  options?: Parameters<typeof claudeChildEnvAsync>[2]
-): Promise<ClaudeStructuredInvocation> {
-  const sources = resolvedSources ?? (await resolveClaudeChildEnvSources(deps))
-  assertStructuredAgentResolutionCurrent(deps.operation)
-  deps.signal?.throwIfAborted()
-  const auth = await deps.resolveAuthPolicy()
-  assertStructuredAgentResolutionCurrent(deps.operation)
-  deps.signal?.throwIfAborted()
-  // Preserve proxy credentials alongside ANTHROPIC_BASE_URL for every account.
-  const env = await claudeChildEnvAsync(sources, decorateEnv, options)
-  assertStructuredAgentResolutionCurrent(deps.operation)
-  deps.signal?.throwIfAborted()
-  return { command: sources.command, prefixArgs: sources.prefixArgs, env, account: auth.account }
-}
-
 export function claudeStructuredLaunchPart(
   deps: ClaudeStructuredLaunchPartDeps
 ): StructuredAgentLaunchPartResolver<ClaudeStructuredLaunch> {
@@ -116,6 +96,8 @@ export function claudeStructuredLaunchPart(
     const keptAccountHome = keptClaudeAgentAccountHome(record)
     const accountHome = keptAccountHome ?? requireLegacyAgentSessionAccountHome(record.accountHome)
     const router = getClaudeProfileRouter()
+    const projects = getClaudeProjectAccounts()
+    const project = await projects?.recipe(record.location, record)
     const active = activeProviderContext(record)
     const head = active.head?.handle ?? null
     if (
@@ -158,7 +140,8 @@ export function claudeStructuredLaunchPart(
         router,
         probeEnv,
         accountHome.path,
-        followDesktopSelection
+        followDesktopSelection,
+        project
       )
     }
     const launchFlags = resolveClaudeLaunchFlags(
@@ -226,12 +209,9 @@ export function claudeStructuredLaunchPart(
       sources,
       { runtimeOnPath: false }
     )
-    const accountRecipe = await prepareClaudeLaunchAccount(
-      router,
-      baseEnv,
-      accountHome.path,
-      followDesktopSelection
-    )
+    const accountRecipe = project
+      ? await prepareProjectClaudeLaunch(projects, project, baseEnv)
+      : await prepareClaudeLaunchAccount(router, baseEnv, accountHome.path, followDesktopSelection)
     const launchHome = accountRecipe.home
     // Read the config of the account directory the spawn pins, as session acquisition does.
     const launchEnv = { ...baseEnv, ...claudeConfigDirEnvPatch(launchHome, { env: baseEnv }) }
@@ -293,7 +273,10 @@ export function claudeStructuredLaunchPart(
           : {})
       },
       env: withSessionMcpToolsEnv(baseEnv, delivered),
-      inheritedEnvToDelete: refused.envToDelete,
+      inheritedEnvToDelete:
+        project?.route === 'system'
+          ? [...refused.envToDelete, 'CLAUDE_CONFIG_DIR']
+          : refused.envToDelete,
       // The agent runtime follows Orca's CLI directory on PATH so another orca cannot shadow it.
       cliRuntimeCommand: command
     }

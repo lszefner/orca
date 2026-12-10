@@ -1,5 +1,10 @@
-import { defaultClaudeConfigDir, claudeConfigDirEnvPatch } from './claude-config-dir-pin'
+import {
+  defaultClaudeConfigDir,
+  claudeConfigDirEnvPatch,
+  withoutInheritedClaudeConfigDir
+} from './claude-config-dir-pin'
 import type { ClaudeAccountRecipe } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
+import type { ClaudeProjectAccounts } from '../../../claude-accounts/profiles/routing/claude-project-accounts'
 import type { ClaudeProfileRouter } from '../../../claude-accounts/profiles/routing/claude-profile-router'
 import { applyClaudeEnvPatch } from '../../../claude-accounts/runtime-auth/environment'
 import { resolveStructuredClaudeAccountHomePath } from '../../../runtime/agent-session/environment/structured-agent-account-home'
@@ -52,8 +57,12 @@ export async function withClaudeLaunchAccountPin(
   router: ClaudeProfileRouter | undefined,
   env: Record<string, string>,
   recordHome: string,
-  followDesktopSelection = false
+  followDesktopSelection = false,
+  project?: ClaudeAccountRecipe
 ): Promise<Record<string, string>> {
+  if (project) {
+    return pinProjectClaudeEnv(env, project)
+  }
   const home = router
     ? await resolveStructuredClaudeAccountHomePath({
         launchEnv: env,
@@ -65,4 +74,27 @@ export async function withClaudeLaunchAccountPin(
       ? defaultClaudeConfigDir(env)
       : recordHome
   return { ...env, ...claudeConfigDirEnvPatch(home, { env }) }
+}
+
+export function pinProjectClaudeEnv(
+  env: NodeJS.ProcessEnv,
+  recipe: ClaudeAccountRecipe
+): Record<string, string> {
+  const clean = withoutInheritedClaudeConfigDir(env)
+  return recipe.route === 'managed' ? { ...clean, CLAUDE_CONFIG_DIR: recipe.home } : clean
+}
+
+export async function prepareProjectClaudeLaunch(
+  projects: ClaudeProjectAccounts | undefined,
+  recipe: ClaudeAccountRecipe,
+  env: Record<string, string>
+): Promise<ClaudeAccountRecipe> {
+  await projects?.prepare(recipe)
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === 'CLAUDE_CONFIG_DIR') {
+      delete env[key]
+    }
+  }
+  Object.assign(env, pinProjectClaudeEnv(env, recipe))
+  return recipe
 }

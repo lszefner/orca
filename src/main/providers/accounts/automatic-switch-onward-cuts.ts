@@ -1,5 +1,6 @@
 import { getOptionalEmailAccountInlineLabel } from '../../../shared/agent-accounts/managed-account-display-names'
 import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
+import { acquiredAgentSessionAccount } from '../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
 import {
   automaticAccountSwitchAfter,
   type AutomaticAccountSwitchSettings
@@ -101,6 +102,7 @@ export function filterManagedSwitchCuts(
 ): { onward: boolean; pending: AutomaticAccountSwitchCut[] } {
   const eligible = cuts.filter((c) => {
     if (
+      (c.record && acquiredAgentSessionAccount(c.record)?.recipe.projectIdentity) ||
       c.cut.chain !== 0 ||
       c.cut.turnEndedAt <= after ||
       c.cut.turnEndedAt > now ||

@@ -32,7 +32,7 @@ import {
 } from './claude-structured-init-proof'
 
 export function claudeSessionInitialization(input: {
-  launch: ClaudeStructuredLaunch
+  launch: ClaudeStructuredLaunch & Pick<ClaudeAcquisitionLaunch, 'projectProof'>
   proof: ClaudeSession['initialization']['proof']
   contextActivity: number
   onLateRefusal: ClaudeSession['initialization']['onLateRefusal']
@@ -85,6 +85,7 @@ export function claudeSessionInitialization(input: {
     account: launch.account,
     launchSendsCustomAuthHeader,
     ...(launch.accountRecipe ? { accountRecipe: launch.accountRecipe } : {}),
+    ...(launch.projectProof ? { verifyProjectAccount: launch.projectProof.verify } : {}),
     resumesTranscript: launch.resumesTranscript,
     claudeConfigDir: launch.claudeConfigDir,
     cwd: launch.cwd,

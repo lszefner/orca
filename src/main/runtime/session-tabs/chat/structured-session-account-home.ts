@@ -1,11 +1,16 @@
 import type { StructuredAgentId } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
 import { structuredAgentRuntimeMetadata } from '../../agent-session/installation/structured-agent-runtime-metadata'
+import { getClaudeProjectAccounts } from '../../../claude-accounts/profiles/routing/claude-profile-installed-router'
+import { CLAUDE_STRUCTURED_AGENT } from '../../../claude/structured/claude-structured-agent-definition'
 import { getProfileUserDataPath } from '../../../orca-profiles/profile-storage-paths'
 import { resolveHostStructuredAgentLaunchEnvironment } from '../../agent-session/launch/structured-agent-launch-support'
 import { structuredAgentConfiguredArgs } from '../../../native-chat/agent-launch/structured-agent-configured-args'
 import { agentWorkspaceTrustDecisionForWorkspace } from '../../../agent-launch/trust/agent-workspace-trust-spawn'
 import { OrcaRuntimeWithStructuredSessionCliWriterHost } from './structured-session-cli-writer-host'
-import type { AgentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+import {
+  agentSessionAccountHome,
+  type AgentSessionAccountHome
+} from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import { normalizeCodexRuntimeSelection } from '../../../codex-accounts/account-management/runtime-selection'
 import { agentSessionRefusalError } from '../../../../shared/agent-session/failures/agent-session-wire-refusals'
@@ -22,8 +27,13 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     if (!registration) {
       return null
     }
-    return async ({ launchEnv, location }, permissionMode?: string) =>
-      registration.resolveAccountHome(
+    return async ({ launchEnv, location }, permissionMode?: string) => {
+      const project =
+        agent === 'claude' && (await getClaudeProjectAccounts()?.recipe(location ?? null))
+      if (project) {
+        return agentSessionAccountHome(CLAUDE_STRUCTURED_AGENT, project.home)
+      }
+      return registration.resolveAccountHome(
         {
           launchEnv,
           location: location ?? null,
@@ -57,6 +67,7 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
           hostSettings: () => this.requireStore().getSettings()
         }
       )
+    }
   }
 
   /** The account home a start of this chat would launch under now, read without side effects; null
@@ -67,6 +78,11 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     purpose: 'read' | 'identity' = 'read'
   ): Promise<AgentSessionAccountHome | null> {
     const { provider, location } = record
+    const project =
+      provider === 'claude' && (await getClaudeProjectAccounts()?.recipe(location, record))
+    if (project) {
+      return agentSessionAccountHome(CLAUDE_STRUCTURED_AGENT, project.home)
+    }
     const metadata = structuredAgentRuntimeMetadata(provider)
     // A chat with no conversation yet starts wherever the selection now points (its catalog read).
     const beforeFirstTurn =
@@ -113,6 +129,11 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     launchDirectory: string
   ): Promise<AgentSessionAccountHome | null> {
     const { provider, location } = record
+    const project =
+      provider === 'claude' && (await getClaudeProjectAccounts()?.recipe(location, record))
+    if (project) {
+      return agentSessionAccountHome(CLAUDE_STRUCTURED_AGENT, project.home)
+    }
     if (!structuredAgentRuntimeMetadata(provider)?.launchFollowsSelection?.()) {
       return null
     }
