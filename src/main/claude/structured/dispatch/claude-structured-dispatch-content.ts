@@ -5,6 +5,7 @@ import type { AgentJournalMessageItem } from '../../../../shared/agent-session/j
 import type { NativeChatBlock } from '../../../../shared/native-chat/native-chat-types'
 import {
   agentSessionFailureFact,
+  providerDiagnostic,
   type AgentSessionAttachmentProblem,
   type SubmissionRejectionFact
 } from '../../../../shared/agent-session/failures/agent-session-failure'
@@ -195,6 +196,30 @@ function claudeDispatchPrompt(content: readonly unknown[]): string | null {
 /** Match Claude exactly: leading whitespace prevents slash-command expansion. */
 export function claudeDispatchInvokesSlashCommand(content: readonly unknown[]): boolean {
   return claudeDispatchPrompt(content)?.startsWith('/') === true
+}
+
+export async function claudeProjectDispatchRefusal(
+  verify: () => Promise<void>,
+  content: readonly unknown[]
+): Promise<AgentJournalDispatchRejection | undefined> {
+  try {
+    if (/^\/(?:login|logout|resume)(?:\s|$)/i.test(claudeDispatchPrompt(content) ?? '')) {
+      throw new Error('Use Orca’s account settings and chat resume for this project conversation.')
+    }
+    await verify()
+  } catch (error) {
+    return claudeDispatchRejection(
+      agentSessionFailureFact('providerRejected', {
+        detail: providerDiagnostic(
+          error instanceof Error
+            ? error.message
+            : 'Orca could not verify the Claude project account.',
+          'person'
+        )
+      })
+    )
+  }
+  return undefined
 }
 
 // Claude's rename command and its built-in `/name` alias; command names are case-sensitive.

@@ -13,6 +13,13 @@ const path = lazyZodSchema(() =>
     .max(32_768)
     .refine((value) => !value.includes('\0'))
 )
+const projectIdentity = lazyZodSchema(() =>
+  z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional()
+)
+
 export const claudeAccountRecipeSchema = lazyZodSchema(() =>
   z.discriminatedUnion('route', [
     z
@@ -23,10 +30,18 @@ export const claudeAccountRecipeSchema = lazyZodSchema(() =>
           .min(1)
           .max(512)
           .regex(/^[a-zA-Z0-9_-]+$/),
-        home: path
+        home: path,
+        projectIdentity
       })
       .strict(),
-    z.object({ route: z.literal('system'), home: path, configDir: path.nullable() }).strict()
+    z
+      .object({
+        route: z.literal('system'),
+        home: path,
+        configDir: path.nullable(),
+        projectIdentity
+      })
+      .strict()
   ])
 )
 export type ClaudeAccountRecipe = z.infer<typeof claudeAccountRecipeSchema>

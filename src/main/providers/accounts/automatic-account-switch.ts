@@ -3,6 +3,7 @@ import type {
   ClaudeManagedAccount,
   CodexManagedAccount
 } from '../../../shared/agent-accounts/managed-account-types'
+import { acquiredAgentSessionAccount } from '../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
 import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
 import {
   isLegacyAgentSessionAccountHome,
@@ -153,6 +154,7 @@ export async function switchAccountAfterLimit(
       candidate.cut.turnEndedAt <= now &&
       cutCooldownResetAt(candidate.cut, now) > now &&
       (candidate.launchedAccountId === undefined || candidate.launchedAccountId === id) &&
+      (!claude || !acquiredAgentSessionAccount(candidate.record)?.recipe.projectIdentity) &&
       !handled.has(automaticSwitchCutIdentity(candidate.id, candidate.cut)) &&
       isCurrent(candidate)
   )

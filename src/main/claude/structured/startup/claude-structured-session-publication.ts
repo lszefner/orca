@@ -29,7 +29,7 @@ import { readClaudeStartupFacts } from './claude-structured-session-startup'
 import { isClaudeNoLoginStartFailure } from './claude-structured-init-proof'
 
 export function claudeSessionInitialization(input: {
-  launch: ClaudeStructuredLaunch
+  launch: ClaudeStructuredLaunch & Pick<ClaudeAcquisitionLaunch, 'projectProof'>
   proof: ClaudeSession['initialization']['proof']
   contextActivity: number
   onLateRefusal: ClaudeSession['initialization']['onLateRefusal']
@@ -77,6 +77,7 @@ export function claudeSessionInitialization(input: {
     ...(facts ? { facts } : {}),
     account: launch.account,
     ...(launch.accountRecipe ? { accountRecipe: launch.accountRecipe } : {}),
+    ...(launch.projectProof ? { verifyProjectAccount: launch.projectProof.verify } : {}),
     resumesTranscript: launch.resumesTranscript,
     claudeConfigDir: launch.claudeConfigDir,
     cwd: launch.cwd,

@@ -19,7 +19,8 @@ import {
   claudeDispatchInvokesSlashCommand,
   claudeDispatchRenamesSession,
   claudeDispatchMessageContent,
-  claudeDispatchRejection
+  claudeDispatchRejection,
+  claudeProjectDispatchRefusal
 } from './claude-structured-dispatch-content'
 import { dispatchWriteOutcomeUnknownReason } from '../../../native-chat/agent-session-journal/projection/journal-dispatch-doubt-reasons'
 import { DISPATCH_REJECTED_QUEUE_FULL } from '../../../../shared/agent-session/requests/structured-agent-session-dispatch-rejection'
@@ -144,6 +145,15 @@ export async function dispatchClaudeTurn(
     content = await claudeDispatchMessageContent(input.body)
   } catch (error) {
     return { state: 'rejected', ...claudeDispatchContentRejection(error) }
+  }
+  if (session.initialization.verifyProjectAccount) {
+    const refusal = await claudeProjectDispatchRefusal(
+      session.initialization.verifyProjectAccount,
+      content
+    )
+    if (refusal) {
+      return { state: 'rejected', ...refusal }
+    }
   }
   if (session.dispatchWaiters.length >= MAX_ACTIVE_DISPATCH_WAITERS) {
     return { state: 'rejected', ...claudeDispatchRejection(agentSessionFailureFact('queueFull')) }

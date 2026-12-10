@@ -1,3 +1,4 @@
+import { acquiredAgentSessionAccount } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
 import { normalizeSourceControlAiSettings } from '../../../../shared/source-control/ai/settings/source-control-ai-settings'
 import { resolveSourceControlActionRecipe } from '../../../../shared/source-control/ai/source-control-ai-operation-policy'
 import { normalizeSourceControlActionRecipe } from '../../../../shared/source-control/ai/recipes/source-control-ai-actions'
@@ -55,7 +56,10 @@ export function structuredChatNamingDeps(
     workerTaskTitle: runtime.workerTaskTitle,
     generate: async (record, firstPrompt, shouldExecute) => {
       // Unsupported execution contexts keep the seed regardless of native naming settings.
-      if (record.location.wslDistro !== null) {
+      if (
+        record.location.wslDistro !== null ||
+        acquiredAgentSessionAccount(record)?.recipe.projectIdentity
+      ) {
         return null
       }
       const workspace = await runtime.resolveWorkspace(record.location.workspaceId)
