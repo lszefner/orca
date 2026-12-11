@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
@@ -50,6 +50,11 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
       getSettings: () => settings,
       env: {}
     })
+    const managedHome = router.accountHome('my-managed-account')
+    const signInHome = join(temp, 'managed-sign-in')
+    await mkdir(managedHome, { recursive: true })
+    await symlink(managedHome, signInHome, 'junction')
+    settings.claudeManagedAccounts[0].managedAuthPath = signInHome
     const repos = [
       { id: 'work', path: workRepo, displayName: 'Work', badgeColor: '', addedAt: 1 },
       { id: 'personal', path: personalRepo, displayName: 'Personal', badgeColor: '', addedAt: 1 }
@@ -69,8 +74,22 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
     const personal = { ...chat.location, workspaceId: composeWorktreeId('personal', personalRepo) }
     const [work, own] = await Promise.all([routes.recipe(chat.location), routes.recipe(personal)])
     expect(work).toMatchObject({ route: 'system', home: join(temp, '.claude'), configDir: null })
-    expect(own).toMatchObject({ route: 'managed', accountId: 'my-managed-account' })
-    await expect(routes.recipe(chat.location, chat)).rejects.toThrow('no verified project account')
+    expect(own).toMatchObject({
+      route: 'managed',
+      accountId: 'my-managed-account',
+      home: signInHome
+    })
+    await expect(routes.recipe(chat.location, chat)).rejects.toThrow('could not match')
+
+    const { projectIdentity: _work, ...legacySystem } = work!
+    const { projectIdentity: _personal, ...legacyManaged } = own!
+    const adopt = (recipe: typeof legacySystem, location = chat.location) =>
+      withAcquiredAgentSessionAccount({ ...chat, location }, { generation: 'legacy', recipe })
+    await expect(routes.recipe(personal, adopt(legacySystem, personal))).resolves.toEqual(work)
+    await expect(routes.recipe(chat.location, adopt(legacyManaged))).resolves.toEqual(own)
+    await expect(
+      routes.recipe(chat.location, adopt({ ...legacyManaged, home: personalRepo }))
+    ).rejects.toThrow('could not match')
 
     const acquired = withAcquiredAgentSessionAccount(chat, { generation: 'first', recipe: work! })
     const lease = {

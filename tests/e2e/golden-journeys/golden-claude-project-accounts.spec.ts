@@ -1,5 +1,6 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect } from '@stablyai/playwright-test'
 import { test } from '../desktop/electron-fixtures/orca-app'
 import { waitForActiveWorktree, waitForSessionReady } from '../desktop/renderer-probes/store'
@@ -7,7 +8,7 @@ import { quotePosixShell } from '../../../src/shared/shell/launch/shell-argument
 
 test.skip(process.platform === 'win32', 'The Claude account smoke uses the POSIX CLI shim')
 
-test('Claude chat and a chat-mode worker inherit the registered project account', async ({
+test('Claude keeps a legacy queued retry and routes fresh chats and workers by project', async ({
   orcaPage: page,
   electronApp,
   seededRepoPath
@@ -18,7 +19,7 @@ test('Claude chat and a chat-mode worker inherit the registered project account'
   }))
   await page.setViewportSize({ width: 1280, height: 800 })
   const personalHome = join(dataRoot, 'claude-profiles', 'personal', 'home')
-  const personalProject = join(dataRoot, 'personal-project')
+  const personalProject = join(dataRoot, 'tilo-fixture')
   const bin = join(dataRoot, 'stub-bin')
   for (const dir of [personalHome, personalProject, bin]) {
     mkdirSync(dir, { recursive: true })
@@ -86,14 +87,6 @@ test('Claude chat and a chat-mode worker inherit the registered project account'
     },
     { personalHome, path: `${bin}${delimiter}${process.env.PATH ?? ''}` }
   )
-  writeFileSync(
-    join(dataRoot, 'claude-project-accounts.json'),
-    JSON.stringify({
-      root: seededRepoPath,
-      work: { source: 'system', email: 'work@example.test', orgId: 'work' },
-      personal: { source: 'managed', email: 'personal@example.test', orgId: 'personal' }
-    })
-  )
   const personal = await page.evaluate(async (path) => {
     const result = await window.api.repos.add({ path, kind: 'folder' })
     if ('error' in result) {
@@ -114,60 +107,158 @@ test('Claude chat and a chat-mode worker inherit the registered project account'
     await expect(page.locator('[data-native-chat-root="true"]')).toBeVisible()
   }
   const chat = page.locator('[data-native-chat-root="true"]')
-  async function send(prompt: string, profile: string, replies: number): Promise<void> {
+  async function submit(prompt: string): Promise<void> {
     await chat.getByRole('textbox').fill(prompt)
     await chat.getByRole('button', { name: 'Send', exact: true }).click()
+  }
+  async function expectReplies(profile: string, replies: number): Promise<void> {
     await expect(chat.getByText(`Reply from ${profile} profile.`)).toHaveCount(replies, {
       timeout: 30_000
     })
   }
+  async function send(prompt: string, profile: string, replies: number): Promise<void> {
+    await submit(prompt)
+    await expectReplies(profile, replies)
+  }
+  async function selectDesktopAccount(id: string | null): Promise<void> {
+    await page.evaluate(async (host) => {
+      await window.api.settings.set({
+        activeClaudeManagedAccountId: host,
+        activeClaudeManagedAccountIdsByRuntime: { host, wsl: {} }
+      })
+    }, id)
+  }
+  const routingLog = log.replace(/\.jsonl$/, '-routing.jsonl')
+  const turns = (): { prompt: string; workspaceProfile: string; sessionId: string }[] =>
+    readFileSync(routingLog, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+  const launches = (): { args: string[]; pid: number; workspaceProfile: string }[] =>
+    readFileSync(log, 'utf8')
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+
+  await selectDesktopAccount('personal')
+  await activate(personal!)
+  await start()
+  await send('Synthetic legacy turn', 'personal', 1)
+  const legacySession = turns().find((turn) => turn.prompt === 'Synthetic legacy turn')!.sessionId
+  const recordId = (db: DatabaseSync) =>
+    db
+      .prepare('SELECT session_id FROM agent_session_records WHERE adopted_native_id=?')
+      .get(legacySession)?.session_id
+  function readJournal<T>(read: (db: DatabaseSync) => T): T {
+    const db = new DatabaseSync(join(dataRoot, 'agent-session-domain.db'), { readOnly: true })
+    try {
+      return read(db)
+    } finally {
+      db.close()
+    }
+  }
+  const legacyProcess = launches().find((launch) =>
+    launch.args.includes(`--session-id=${legacySession}`)
+  )
+  expect(legacyProcess?.workspaceProfile).toBe('personal')
+  await expect.poll(() => readJournal(recordId)).toBeTruthy()
+  const legacyChatId = readJournal(recordId)
+  if (typeof legacyChatId !== 'string') {
+    throw new Error('Legacy Claude chat record disappeared')
+  }
+  process.kill(legacyProcess!.pid)
+  await expect
+    .poll(() =>
+      readJournal(
+        (db) =>
+          db
+            .prepare(
+              "SELECT json_extract(record_json,'$.lease.claimStatus') AS status FROM agent_session_records WHERE session_id=?"
+            )
+            .get(legacyChatId)?.status
+      )
+    )
+    .toBe('released')
+  await selectDesktopAccount(null)
+  await page.screenshot({ path: testInfo.outputPath('claude-before-policy.png') })
+  writeFileSync(
+    join(dataRoot, 'claude-project-accounts.json'),
+    JSON.stringify({
+      root: seededRepoPath,
+      work: { source: 'system', email: 'work@example.test', orgId: 'work' },
+      personal: { source: 'managed', email: 'personal@example.test', orgId: 'personal' }
+    })
+  )
+  const settingsDir = join(personalProject, '.claude')
+  mkdirSync(settingsDir)
+  const override = join(settingsDir, 'settings.json')
+  const writeOverride = () =>
+    writeFileSync(override, JSON.stringify({ env: { ANTHROPIC_API_KEY: 'synthetic-override' } }))
+  writeOverride()
+  const queuedPrompt = 'Synthetic queued legacy follow-up'
+  await submit(queuedPrompt)
+  await expect(chat.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+  const refusal = readJournal(
+    (db) =>
+      db
+        .prepare(
+          "SELECT json_extract(payload_json,'$.returnedRejection') AS rejection FROM journal_queue_cards WHERE session_id=? AND state='returned'"
+        )
+        .get(legacyChatId)?.rejection
+  )
+  expect(refusal).toContain('Check Claude settings for an API key helper')
+  expect(turns().some((turn) => turn.prompt === queuedPrompt)).toBe(false)
+  rmSync(override)
+  await chat.getByRole('button', { name: 'Retry', exact: true }).click()
+  await expectReplies('personal', 2)
+  expect(turns().filter((turn) => turn.prompt === queuedPrompt)).toEqual([
+    { prompt: queuedPrompt, workspaceProfile: 'personal', sessionId: legacySession }
+  ])
+  expect(
+    launches().some(
+      (launch) =>
+        launch.workspaceProfile === 'personal' && launch.args.includes(`--resume=${legacySession}`)
+    )
+  ).toBe(true)
+  await send('Synthetic cold-resumed chat follow-up', 'personal', 3)
+  await page.screenshot({ path: testInfo.outputPath('claude-after-queued-retry.png') })
+
+  async function sendWorker(profile: 'work' | 'personal', replies: number): Promise<void> {
+    const prompt = `Synthetic ${profile} worker account probe`
+    await send(
+      `run: "$ORCA_CLI_COMMAND" orchestration worker-start --spec "${prompt}" --worktree current --agent claude --json`,
+      profile,
+      replies
+    )
+    await expect
+      .poll(
+        () => [
+          ...new Set(
+            turns()
+              .filter((entry) => entry.prompt.includes(prompt) && !entry.prompt.startsWith('run:'))
+              .map((entry) => entry.workspaceProfile)
+          )
+        ],
+        { timeout: 30_000 }
+      )
+      .toEqual([profile])
+  }
+
   await activate(worktree)
   await start()
-  await send('Synthetic work prompt', 'work', 1)
+  await submit('Synthetic work prompt')
   await activate(personal!)
   await start()
   await send('Synthetic personal prompt', 'personal', 1)
-  await page.evaluate(async () => {
-    await window.api.settings.set({
-      activeClaudeManagedAccountId: 'personal',
-      activeClaudeManagedAccountIdsByRuntime: { host: 'personal', wsl: {} }
-    })
-  })
+  await selectDesktopAccount('personal')
   await activate(worktree)
-  await send(
-    'run: "$ORCA_CLI_COMMAND" orchestration worker-start --spec "Synthetic worker account probe" --worktree current --agent claude --json',
-    'work',
-    2
-  )
-  const routingLog = log.replace(/\.jsonl$/, '-routing.jsonl')
-  await expect
-    .poll(
-      () => [
-        ...new Set(
-          readFileSync(routingLog, 'utf8')
-            .trim()
-            .split('\n')
-            .map((line) => JSON.parse(line))
-            .filter(
-              (entry) =>
-                entry.prompt.includes('Synthetic worker account probe') &&
-                !entry.prompt.startsWith('run:')
-            )
-            .map((entry) => entry.workspaceProfile)
-        )
-      ],
-      { timeout: 30_000 }
-    )
-    .toEqual(['work'])
+  await expectReplies('work', 1)
+  await sendWorker('work', 2)
   await activate(personal!)
   await send('Synthetic personal follow-up', 'personal', 2)
+  await sendWorker('personal', 3)
 
-  const settingsDir = join(personalProject, '.claude')
-  mkdirSync(settingsDir)
-  writeFileSync(
-    join(settingsDir, 'settings.json'),
-    JSON.stringify({ env: { ANTHROPIC_API_KEY: 'synthetic-override' } })
-  )
+  writeOverride()
   const blocked = 'Synthetic prompt for the replaced auth configuration'
   await chat.getByRole('textbox').fill(blocked)
   await chat.getByRole('button', { name: 'Send', exact: true }).click()

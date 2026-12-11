@@ -91,12 +91,3 @@ export function claudeStartupExit(
   const exited = withObservedProviderExit(error)
   return [exited, claudeStartupError(exited, attempt)]
 }
-
-export async function verifyClaudeStartup(
-  attempt: Pick<ClaudeAcquisitionAttempt, 'connection'>,
-  connection: ClaudeStreamJsonConnection,
-  proof?: { assertInitialization(result: unknown): void }
-): Promise<void> {
-  attempt.connection = connection
-  proof?.assertInitialization(await connection.initializationResult())
-}

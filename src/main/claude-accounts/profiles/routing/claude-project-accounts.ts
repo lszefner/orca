@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
+import type { ClaudeManagedAccount } from '../../../../shared/agent-accounts/managed-account-types'
 import {
   acquiredAgentSessionAccount,
   type ClaudeAccountRecipe
@@ -42,6 +43,29 @@ export function claudeProjectIdentity(email?: string | null, orgId?: string | nu
   return createHash('sha256')
     .update(JSON.stringify([email?.trim().toLowerCase(), orgId?.trim().toLowerCase()]))
     .digest('hex')
+}
+
+function managedIdentity(account: ClaudeManagedAccount | undefined): string | undefined {
+  if (account && account.managedAuthRuntime !== 'wsl') {
+    return claudeProjectIdentity(account.email, account.organizationUuid)
+  }
+  return undefined
+}
+
+async function sameAccountHome(recorded: string, canonical: string): Promise<boolean> {
+  if (recorded === canonical) {
+    return true
+  }
+  const [left, right] = await Promise.all(
+    [recorded, canonical].map((path) => stat(path, { bigint: true }).catch(() => null))
+  )
+  return Boolean(
+    left?.isDirectory() &&
+    right?.isDirectory() &&
+    left.ino !== 0n &&
+    left.dev === right.dev &&
+    left.ino === right.ino
+  )
 }
 
 export class ClaudeProjectAccounts {
@@ -131,8 +155,35 @@ export class ClaudeProjectAccounts {
       return undefined
     }
     if (prior?.providerHandleChain.length) {
+      const { work, personal } = config
+      if (previous?.route === 'managed') {
+        const identity = managedIdentity(this.router.savedAccount(previous.accountId))
+        if (
+          identity &&
+          [work, personal].some(
+            ({ source, email, orgId }) =>
+              source === 'managed' && claudeProjectIdentity(email, orgId) === identity
+          ) &&
+          (await sameAccountHome(previous.home, this.router.accountHome(previous.accountId)))
+        ) {
+          // The spelling used at sign-in names Claude's Keychain entry even for the same folder.
+          return { ...previous, projectIdentity: identity }
+        }
+      } else if (
+        previous?.route === 'system' &&
+        previous.configDir === null &&
+        previous.home === resolveClaudeDefaultHome(this.router.userHome)
+      ) {
+        const original = [work, personal].find(({ source }) => source === 'system')
+        if (original) {
+          return {
+            ...previous,
+            projectIdentity: claudeProjectIdentity(original.email, original.orgId)
+          }
+        }
+      }
       throw new Error(
-        'This chat has no verified project account. Start a new Claude chat for the project.'
+        'Orca could not match this chat’s previous Claude account to a configured subscription.'
       )
     }
     const project = this.projectPath(location.workspaceId)
@@ -159,33 +210,31 @@ export class ClaudeProjectAccounts {
     }
     const matches = this.store
       .getSettings()
-      .claudeManagedAccounts.filter(
-        (account) =>
-          account.managedAuthRuntime !== 'wsl' &&
-          claudeProjectIdentity(account.email, account.organizationUuid) === projectIdentity
-      )
+      .claudeManagedAccounts.filter((account) => managedIdentity(account) === projectIdentity)
     if (matches.length !== 1) {
       throw new Error(
         'The Claude project account must match one local managed subscription in Accounts settings.'
       )
     }
-    const accountId = matches[0].id
+    const { id: accountId, managedAuthPath } = matches[0]
+    const canonical = this.router.accountHome(accountId)
     return {
       route: 'managed',
       accountId,
-      home: this.router.accountHome(accountId),
+      home:
+        managedAuthPath && (await sameAccountHome(managedAuthPath, canonical))
+          ? managedAuthPath
+          : canonical,
       projectIdentity
     }
   }
 
   async prepare(recipe: ClaudeAccountRecipe): Promise<void> {
     if (recipe.route === 'managed') {
-      const account = this.router.savedAccount(recipe.accountId)
       if (
-        !account ||
-        account.managedAuthRuntime === 'wsl' ||
-        claudeProjectIdentity(account.email, account.organizationUuid) !== recipe.projectIdentity ||
-        this.router.accountHome(recipe.accountId) !== recipe.home
+        !recipe.projectIdentity ||
+        managedIdentity(this.router.savedAccount(recipe.accountId)) !== recipe.projectIdentity ||
+        !(await sameAccountHome(recipe.home, this.router.accountHome(recipe.accountId)))
       ) {
         throw new Error('Restore the original managed Claude sign-in to continue this chat.')
       }

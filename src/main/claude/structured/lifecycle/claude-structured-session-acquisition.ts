@@ -219,7 +219,8 @@ export async function acquireClaudeSession({
         }
       )
     )
-    await startupExit.verifyClaudeStartup(attempt, connection, launch.projectProof)
+    attempt.connection = connection
+    launch.projectProof?.assertInitialization(await connection.initializationResult())
     naming?.attach(connection)
     unbindReadingControl = journal.bindClaudeConnectionJournalControls(
       input.events,

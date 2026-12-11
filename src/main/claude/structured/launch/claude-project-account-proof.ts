@@ -128,7 +128,7 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
     await assertSubscriptionSettings(env, recipe.home, launch.cwd)
     const result = await runProcess({
       program: launch.pathToClaudeCodeExecutable,
-      args: ['auth', 'status'],
+      args: [...(launch.prefixArgs ?? []), 'auth', 'status'],
       cwd: launch.cwd,
       env,
       timeoutMs: 5000,

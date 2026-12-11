@@ -2,8 +2,8 @@ import { claudeBotSessionOptions } from './claude-bot-session-options'
 import { withSessionMcpToolsEnv } from '../../../mcp-servers/session-mcp-tools'
 import {
   followsDesktopClaudeSelection,
+  pinProjectClaudeEnv,
   prepareClaudeLaunchAccount,
-  prepareProjectClaudeLaunch,
   withClaudeLaunchAccountPin
 } from './claude-launch-account'
 import { activeProviderContext } from '../../../../shared/agent-session/conversation-context/agent-session-provider-context'
@@ -194,7 +194,7 @@ export function claudeStructuredLaunchPart(
     const {
       command,
       prefixArgs,
-      env: baseEnv
+      env: resolvedEnv
     } = await resolveClaudeStructuredInvocation(
       envDeps,
       (base) =>
@@ -209,9 +209,13 @@ export function claudeStructuredLaunchPart(
       sources,
       { runtimeOnPath: false }
     )
-    const accountRecipe = project
-      ? await prepareProjectClaudeLaunch(projects, project, baseEnv)
-      : await prepareClaudeLaunchAccount(router, baseEnv, accountHome.path, followDesktopSelection)
+    if (project) {
+      await projects?.prepare(project)
+    }
+    const baseEnv = project ? pinProjectClaudeEnv(resolvedEnv, project) : resolvedEnv
+    const accountRecipe =
+      project ??
+      (await prepareClaudeLaunchAccount(router, baseEnv, accountHome.path, followDesktopSelection))
     const launchHome = accountRecipe.home
     // Read the config of the account directory the spawn pins, as session acquisition does.
     const launchEnv = { ...baseEnv, ...claudeConfigDirEnvPatch(launchHome, { env: baseEnv }) }
