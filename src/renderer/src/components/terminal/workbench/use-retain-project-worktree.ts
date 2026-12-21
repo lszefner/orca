@@ -1,0 +1,50 @@
+import { getIndexedWorktreesById } from '@/store/slices/worktrees/listing/worktree-catalog-index'
+import { worktreeCatalogConfirmsAbsence } from '@/store/slices/worktrees/listing/worktree-catalog-absence'
+import {
+  worktreeHostMatchOptions,
+  worktreeMatchesHost
+} from '@/store/slices/worktrees/listing/worktree-host-ownership'
+import { getRepoIdFromWorktreeId } from '../../../../../shared/worktree/id'
+import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
+import type { Repo } from '../../../../../shared/repository/repo-types'
+import { isWorktreeRetiredByRemoval } from '../../../../../shared/worktree/removal/removal-visibility'
+import { findIndexedRepoOwnerForHost } from '@/lib/workspace/ownership/repo-owner-index'
+import { useAppStoreFieldsWhen } from '@/store/use-app-store-keys'
+import { selectWorktreesByRepo } from '@/store/workspaces/catalog/workspace-record-fields'
+
+export function useRetainProjectWorktree(enabled: boolean, repos: readonly Repo[]) {
+  const catalog = useAppStoreFieldsWhen(
+    enabled,
+    [
+      'worktreesByRepo',
+      'detectedWorktreesByRepo',
+      'worktreeCatalogAuthorityByRepoHost',
+      'runtimeEnvironments',
+      'sshConnectionStates'
+    ],
+    (state) => state,
+    null
+  )
+  return (id: string, host: ExecutionHostId): boolean => {
+    if (!catalog) {
+      return true
+    }
+    const repoId = getRepoIdFromWorktreeId(id)
+    const repo = findIndexedRepoOwnerForHost(repos, repoId, host)
+    if (repo?.hiddenAt || (!repo && host === 'local')) {
+      return false
+    }
+    const options = worktreeHostMatchOptions({ repos }, repoId, host)
+    const rows = getIndexedWorktreesById(selectWorktreesByRepo(catalog), id)
+    if (
+      rows.some(
+        (row) =>
+          (row.isArchived || isWorktreeRetiredByRemoval(row)) &&
+          worktreeMatchesHost(row, host, options)
+      )
+    ) {
+      return false
+    }
+    return !worktreeCatalogConfirmsAbsence({ ...catalog, repos }, id, host)
+  }
+}

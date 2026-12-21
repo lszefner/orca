@@ -2,9 +2,7 @@ import {
   findIndexedRepoOwner,
   findIndexedRepoOwnerForHost
 } from '@/lib/workspace/ownership/repo-owner-index'
-import { getIndexedWorktreesById } from '@/store/slices/worktrees/listing/worktree-catalog-index'
-import { worktreeCatalogVersionKey } from '@/store/slices/worktrees/listing/worktree-catalog-version-state'
-import { getRepoIdFromWorktreeId } from '../../../../../shared/worktree/id'
+import { useRetainProjectWorktree } from './use-retain-project-worktree'
 import {
   getWorktreeHostIdentity,
   getWorktreeIdFromHostIdentity,
@@ -133,7 +131,6 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
   const { repos, foldersByKey, owners, byId, byKey } = useOwners(controller)
   const folderCatalogs = useAppStoreKey('folderWorkspaceCatalogByHost')
   const removedRuntimeEnvironmentIds = useAppStoreKey('removedRuntimeEnvironmentIds')
-  const authority = useAppStoreKey('worktreeCatalogAuthorityByRepoHost')
   const [stored, setStored] = useState(readProjectPanes)
   const active = activeWorktreeId && byId.get(activeWorktreeId)
   const enabled =
@@ -146,7 +143,7 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
     controller.startupWorktreeRefreshCompleted &&
     controller.activeView === 'terminal' &&
     CSS.supports('position-anchor', '--project')
-  const worktreesByRepo = useAppStoreKey('worktreesByRepo')
+  const retainWorktree = useRetainProjectWorktree(Boolean(enabled && stored), repos)
   // Pending hosts and host twins keep their saved slots without projecting a surface.
   function retain(key: string): boolean {
     if (byKey.has(key)) {
@@ -166,12 +163,7 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
       const catalog = target && folderCatalogs[getRuntimeTargetHostId(target)]
       return !catalog || !isHostCatalogIdentityCurrent({ removedRuntimeEnvironmentIds }, catalog)
     }
-    const repoId = getRepoIdFromWorktreeId(id)
-    if (!authority[worktreeCatalogVersionKey(repoId, host)]) {
-      return host !== 'local' || Boolean(findIndexedRepoOwnerForHost(repos, repoId, host))
-    }
-    const rows = getIndexedWorktreesById(worktreesByRepo, id)
-    return rows.length > 1 && rows.some((row) => row.hostId === host)
+    return retainWorktree(id, host)
   }
   const next =
     enabled && stored ? selectProjectPane(stored, getWorktreeHostIdentity(active), retain) : null
