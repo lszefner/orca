@@ -65,6 +65,9 @@ export function useWorktreeDragRuntime(args: {
     if (drag.frameId !== null) {
       window.cancelAnimationFrame(drag.frameId)
     }
+    if (drag.active) {
+      suppressWorktreeClickUntilRef.current = window.performance.now() + 500
+    }
     drag.preview?.remove()
     worktreePointerDragRef.current = null
     setSidebarPointerDragDocumentStyles(false)
