@@ -1,4 +1,6 @@
 import { isWorktreeRetiredByRemoval } from '../../../../../shared/worktree/removal/removal-visibility'
+import { resolveQualifiedWorktreeExecutionOwner } from '../ownership/qualified-worktree-execution-owner'
+import { selectWorktreesByRepo } from '@/store/workspaces/catalog/workspace-record-fields'
 import { signalWorkspaceActivation } from './workspace-activation-signal'
 import { runtimeEnvironmentIdOrLocalUnlessTwin } from '../ownership/worktree-runtime-owner'
 import { noteUserWorkspaceOpen } from './workspace-switch-user-act'
@@ -50,7 +52,14 @@ export function activateAndRevealWorktreeWithOutcome(
   if (isFloatingWorkspaceId(worktreeId)) {
     return openFloatingWorkspace(state)
   }
-  const wt = state.getKnownWorktreeById(worktreeId, opts?.executionHostId)
+  const paneOwner = opts?.fromProjectPane
+    ? resolveQualifiedWorktreeExecutionOwner(selectWorktreesByRepo(state), state.repos, worktreeId)
+    : null
+  const wt = opts?.fromProjectPane
+    ? paneOwner?.owner && paneOwner.hostId === opts.executionHostId
+      ? paneOwner.worktree
+      : undefined
+    : state.getKnownWorktreeById(worktreeId, opts?.executionHostId)
   if (!wt || isWorktreeRetiredByRemoval(wt)) {
     return { refused: { reason: 'workspace-missing', failureNotified: false } }
   }
