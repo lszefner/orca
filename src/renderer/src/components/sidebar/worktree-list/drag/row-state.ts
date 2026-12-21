@@ -1,3 +1,4 @@
+import type { ProjectPaneDrop } from '@/components/terminal/workbench/project-panes'
 import type { DraggedWorktreeCopies } from './dragged-worktree-copies'
 import type { DragPointerSession } from './drag-pointer-match'
 import type { WorkspaceKanbanCardTrackedDropTarget } from '../../workspace-board/drag/workspace-kanban-card-pointer-drag-dom'
@@ -55,6 +56,7 @@ export type WorktreePointerDrag = DragPointerSession & {
   previewOffsetX: number
   previewOffsetY: number
   canDropOnProjectPane?: boolean
+  projectPaneHostId?: ProjectPaneDrop['hostId'] | null
   workspaceBoardDragPreviewRequested: boolean
   frameId: number | null
   reorderIntent: { dropIndex: number; pointerY: number; startedAt: number } | null

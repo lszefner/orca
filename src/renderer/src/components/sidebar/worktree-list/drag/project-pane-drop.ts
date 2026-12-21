@@ -1,11 +1,31 @@
+import { resolveQualifiedWorktreeExecutionOwner } from '@/lib/workspace/ownership/qualified-worktree-execution-owner'
+import { useAppStore } from '@/store'
+import { selectWorktreesByRepo } from '@/store/workspaces/catalog/workspace-record-fields'
+import { parseWorkspaceKey } from '../../../../../../shared/workspace/identity/workspace-scope'
 import { resolveDropZone } from '@/components/tab-group/drag/tab-drop-zone'
 import {
   PROJECT_PANE_DROP,
   type ProjectPaneDrop
 } from '@/components/terminal/workbench/project-panes'
+import type { DraggedWorktreeCopies } from './dragged-worktree-copies'
 import type { WorktreePointerDrag } from './row-state'
 
 const SURFACE = '[data-workspace-surface-id]:not([inert], [aria-hidden="true"])'
+
+export function projectPaneDragHost(
+  copy: DraggedWorktreeCopies[number]
+): ProjectPaneDrop['hostId'] | null {
+  if (parseWorkspaceKey(copy.id)?.type === 'folder') {
+    return copy.hostId
+  }
+  const state = useAppStore.getState()
+  const owner = resolveQualifiedWorktreeExecutionOwner(
+    selectWorktreesByRepo(state),
+    state.repos,
+    copy.id
+  )
+  return owner?.owner && (!copy.hostId || copy.hostId === owner.hostId) ? owner.hostId : null
+}
 
 export function canDragToProjectPane(drag: WorktreePointerDrag): boolean {
   return (
@@ -34,7 +54,11 @@ export function dropOnProjectPane(event: PointerEvent, drag: WorktreePointerDrag
   }
   const zone = resolveDropZone(rect, { x, y })
   if (zone !== 'center' && drag.pickedCopies.length === 1 && worktreeId !== drag.worktreeId) {
-    const { id: targetId, hostId } = drag.pickedCopies[0]
+    const { id: targetId } = drag.pickedCopies[0]
+    const hostId = drag.projectPaneHostId
+    if (hostId === null || hostId !== projectPaneDragHost(drag.pickedCopies[0])) {
+      return true
+    }
     const edge = zone === 'up' ? 'top' : zone === 'down' ? 'bottom' : zone
     window.dispatchEvent(
       new CustomEvent<ProjectPaneDrop>(PROJECT_PANE_DROP, {
