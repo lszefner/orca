@@ -42,7 +42,7 @@ export type ClaudeStructuredLaunch = {
   claudeConfigDir: string
   accountRecipe?: ClaudeAccountRecipe
   projectKeptPid?: number | null
-  checkProjectAccount?: () => Promise<void>
+  checkProjectAccount?: () => Promise<(() => void) | undefined>
   providerSessionId: string
   /** The previous head leaf, carried into the publication link; never a resume argument. */
   resumeLeafUuid: string | null

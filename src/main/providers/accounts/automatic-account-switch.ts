@@ -1,4 +1,4 @@
-import { protectsClaudeProject } from '../../claude-accounts/profiles/routing/claude-project-accounts'
+import { unprotectedClaudeCuts } from '../../claude-accounts/profiles/routing/claude-project-accounts'
 import type { OrderedAccountProvider } from '../../../shared/agent-accounts/provider-account-order'
 import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
 import {
@@ -41,7 +41,12 @@ import {
   SWITCH_BOUNDED_TIMEOUT,
   SWITCH_LOCAL_OP_TIMEOUT_MS
 } from './automatic-switch-onward'
-import * as onwardCuts from './automatic-switch-onward-cuts'
+import {
+  createManagedRollbackRecorder,
+  filterManagedSwitchCuts,
+  markManagedOnwardSignedOut,
+  onwardSwitchMeta
+} from './automatic-switch-onward-cuts'
 import {
   otherHostAccountsSkipReason,
   sameAutomaticSwitchSettings,
@@ -110,12 +115,7 @@ export async function switchAccountAfterLimit(
     provider === 'claude'
       ? (p: string) => timed(hasClaudeNonSubscriptionSettingsEnv(p)).then((r) => !r.ok || r.value)
       : undefined
-  if (provider === 'claude') {
-    const protectedCuts = await Promise.all(
-      cuts.map(({ record }) => record && protectsClaudeProject(record))
-    )
-    cuts = cuts.filter((_, index) => !protectedCuts[index])
-  }
+  cuts = provider === 'claude' ? await unprotectedClaudeCuts(cuts) : cuts
   settings = await recordManagedSourceCooldowns(provider, cuts, after, now, accounts, isCurrent, {
     ...deps,
     skipHome
@@ -129,7 +129,7 @@ export async function switchAccountAfterLimit(
   let paused = readPausedAccountIds(settings, provider)
   const handled = readAutomaticAccountSwitchHandledCuts(settings, provider)
   const cutIdOf = (e: AutomaticAccountSwitchCut) => automaticSwitchCutIdentity(e.id, e.cut)
-  const { onward, pending } = onwardCuts.filterManagedSwitchCuts(
+  const { onward, pending } = filterManagedSwitchCuts(
     cuts,
     after,
     now,
@@ -164,7 +164,7 @@ export async function switchAccountAfterLimit(
   if (!trigger || (id !== null && !active) || (skipHome && (await skipHome(launch.path)))) {
     return
   }
-  const { onwardFrom, onwardHop, reasonResult } = onwardCuts.onwardSwitchMeta(
+  const { onwardFrom, onwardHop, reasonResult } = onwardSwitchMeta(
     onward,
     handled,
     affected,
@@ -176,7 +176,7 @@ export async function switchAccountAfterLimit(
     { provider, settings: deps.settings, saveState: deps.saveState }
   )
   if (onward && id !== null && active) {
-    const next = await onwardCuts.markManagedOnwardSignedOut(
+    const next = await markManagedOnwardSignedOut(
       provider,
       id,
       active,
@@ -242,7 +242,7 @@ export async function switchAccountAfterLimit(
       if (!current() || deps.now() >= deadlineAt) {
         return
       }
-      const rec = onwardCuts.createManagedRollbackRecorder(
+      const rec = createManagedRollbackRecorder(
         provider,
         () =>
           provenManagedSwitchCooldown(

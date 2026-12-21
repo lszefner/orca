@@ -23,7 +23,7 @@ import type { StructuredAgentSessionDispatchInput } from '../../../native-chat/a
 import type { ClaudeSession } from '../claude-structured-session-state'
 import type { ClaudeInitializeFacts } from '../startup/claude-structured-session-startup'
 import { readClaudeStructuredSessionSettings } from './claude-structured-session-acquisition-options'
-import type { ClaudeStreamJsonConnection } from '../../claude-stream-json-connection'
+import type { ClaudeStreamJsonConnection as Connection } from '../../claude-stream-json-connection'
 import type { ClaudeStructuredLaunch } from './claude-structured-launch-resolution'
 
 const overridingEnv = new Set<string>([
@@ -122,19 +122,10 @@ async function assertSubscriptionSettings(
 
 export type ClaudeProjectVerifier = (
   prompt: string | null,
-  connection: ClaudeStreamJsonConnection
-) => Promise<void>
+  connection: Connection
+) => Promise<(() => void) | undefined>
 
-export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): Promise<
-  | {
-      verify: ClaudeProjectVerifier
-      assertInitialization(
-        facts: ClaudeInitializeFacts,
-        connection: ClaudeStreamJsonConnection
-      ): Promise<void>
-    }
-  | undefined
-> {
+export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch) {
   const recipe = launch.accountRecipe
   if (!recipe?.projectIdentity) {
     return undefined
@@ -155,17 +146,16 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
     launch.claudeConfigDir !== recipe.home ||
     env.CLAUDE_CONFIG_DIR !== (recipe.route === 'managed' ? recipe.home : undefined)
   ) {
-    throw new Error(
-      'Remove conflicting Claude authentication environment variables for this project chat.'
-    )
+    throw new Error('Remove conflicting Claude authentication environment variables.')
   }
   const pathKey = (path: string) => normalizeRuntimePathForLocalPlatform(path, process.platform)
-  const verify = async (): Promise<string> => {
-    await launch.checkProjectAccount?.()
+  const verify = async () => {
+    const assertCurrent = await launch.checkProjectAccount?.()
+    if (recipe.route === 'managed' && !assertCurrent) {
+      throw new Error('Claude could not verify the saved project account.')
+    }
     await assertSubscriptionSettings(env, recipe.home, launch.cwd).catch(() => {
-      throw new Error(
-        'Check Claude settings for an API key helper, account override or invalid JSON.'
-      )
+      throw new Error('Check Claude settings for auth overrides or invalid JSON.')
     })
     const result = await runProcess({
       program: launch.pathToClaudeCodeExecutable,
@@ -177,12 +167,12 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
     }).catch(() => null)
     if (result?.code === 0 && !result.timedOut && !result.outputTruncated) {
       try {
-        const credentials = status.parse(JSON.parse(result.stdout))
+        const { configDirectory, email, orgId, orgName } = status.parse(JSON.parse(result.stdout))
         if (
-          pathKey(credentials.configDirectory) === pathKey(recipe.home) &&
-          claudeProjectIdentity(credentials.email, credentials.orgId) === recipe.projectIdentity
+          pathKey(configDirectory) === pathKey(recipe.home) &&
+          claudeProjectIdentity(email, orgId) === recipe.projectIdentity
         ) {
-          return claudeProjectIdentity(credentials.email, credentials.orgName)
+          return { identity: claudeProjectIdentity(email, orgName), assertCurrent }
         }
       } catch {
         // This CLI did not establish the assigned subscription.
@@ -192,10 +182,11 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
       'Claude could not verify the assigned subscription. Restore its sign-in and retry with an up-to-date CLI.'
     )
   }
-  const expected = await verify()
-  let initialized: { connection: ClaudeStreamJsonConnection; timeoutMs?: number } | undefined
+  const { identity: expected, assertCurrent } = await verify()
+  assertCurrent?.()
+  let initialized: { connection: Connection; timeoutMs?: number } | undefined
   return {
-    async verify(prompt, connection) {
+    async verify(prompt: string | null, connection: Connection) {
       if (!initialized || connection !== initialized.connection) {
         throw new Error('Claude has not verified the project account.')
       }
@@ -207,21 +198,19 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
           kept.rootAuth.externalApiKey ||
           kept.rootAuth.sessionId !== launch.providerSessionId)
       ) {
-        throw new Error(
-          'Orca could not verify the retained Claude sign-in. Finish active work and restart this agent.'
-        )
+        throw new Error('Finish active work and restart to verify the Claude sign-in.')
       }
       if (/^\/(?:login|logout|resume)(?:\s|$)/i.test(prompt ?? '')) {
-        throw new Error(
-          'Use Orca’s account settings and chat resume for this project conversation.'
-        )
-      }
-      if ((await verify()) !== expected) {
-        throw new Error('The Claude account changed. Restore the original sign-in for this chat.')
+        throw new Error('Use Orca’s account settings and chat resume for this chat.')
       }
       await assertEffectiveSettings(connection, initialized.timeoutMs)
+      const current = await verify()
+      if (current.identity !== expected) {
+        throw new Error('The Claude account changed. Restore the original sign-in for this chat.')
+      }
+      return current.assertCurrent
     },
-    async assertInitialization(facts, connection) {
+    async assertInitialization(facts: ClaudeInitializeFacts, connection: Connection) {
       const kept = keptClaudeAgentRelay(connection)
       if (kept && (!launch.projectKeptPid || connection.pid !== launch.projectKeptPid)) {
         throw new Error('Orca could not verify the retained Claude process.')
@@ -241,7 +230,7 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
   }
 }
 
-async function assertEffectiveSettings(connection: ClaudeStreamJsonConnection, timeoutMs?: number) {
+async function assertEffectiveSettings(connection: Connection, timeoutMs?: number) {
   const settings = await readClaudeStructuredSessionSettings(connection, timeoutMs)
   if (claudeUsesExternalAuth({ settings }) || !effectiveSettings.safeParse(settings).success) {
     throw new Error('Claude could not verify the effective project account settings.')
@@ -265,13 +254,29 @@ export function prepareClaudeDispatch(
       message,
       agentSessionFailureFact('providerRejected', { detail: providerDiagnostic(message, 'person') })
     )
+  const connection = session.connection
+  let checkRow: (() => void) | undefined
   const assertCurrent = () => {
     input.signal?.throwIfAborted()
-    if (!verify || (bound && input.isCurrent?.() === false)) {
+    if (
+      !verify ||
+      (bound &&
+        (input.isCurrent?.() === false ||
+          session.connection !== connection ||
+          connection.closed ||
+          connection.faulted ||
+          connection.handedOff ||
+          connection.exitVerdict?.root === 'exited'))
+    ) {
       throw reject('Claude has not verified the project account.')
     }
     if (bound && (session.translator?.usesExternalAuth?.() ?? session.usesExternalAuth) !== false) {
       throw reject('Claude could not verify subscription authentication for this project account.')
+    }
+    try {
+      checkRow?.()
+    } catch {
+      throw reject('The saved Claude project account changed.')
     }
     checkTarget()
     return verify
@@ -279,7 +284,7 @@ export function prepareClaudeDispatch(
   const validate = async () => {
     const check = assertCurrent()
     try {
-      await check(claudeDispatchPrompt(content), session.connection)
+      checkRow = await check(claudeDispatchPrompt(content), connection)
     } catch (error) {
       input.signal?.throwIfAborted()
       throw reject(error instanceof Error ? error.message : 'Claude account verification failed.')

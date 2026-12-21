@@ -137,8 +137,11 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
     await expect(
       routes.recipe(chat.location, adopt({ ...own!, home: personalRepo }))
     ).rejects.toThrow('could not match')
+    const assertCurrent = await routes.check(own)
+    expect(assertCurrent).not.toThrow()
     settings.claudeManagedAccounts.push({ ...settings.claudeManagedAccounts[0], id: 'duplicate' })
     await expect(routes.recipe(chat.location, bound)).rejects.toThrow('one local')
+    expect(assertCurrent).toThrow('one local')
     settings.claudeManagedAccounts.pop()
 
     for (const organizationUuid of [null, 'replacement']) {
@@ -160,6 +163,7 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
         }
       )
       expect(settings.claudeManagedAccounts[0].organizationUuid).toBe(organizationUuid)
+      expect(assertCurrent).toThrow('one local')
     }
     roles.personal.orgId = 'replacement'
     await configure(workRoot)

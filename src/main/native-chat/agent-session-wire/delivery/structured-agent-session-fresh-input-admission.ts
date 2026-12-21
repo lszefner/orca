@@ -5,9 +5,10 @@ import type {
   StructuredAgentSessionDeliveryLoopDeps
 } from './structured-agent-session-delivery-loop-deps'
 import type { StructuredAgentSessionProviderChild } from '../host/structured-agent-session-host-types'
-import type {
-  StructuredAgentSessionAdmitHostInput,
-  StructuredAgentSessionInputAdmission
+import {
+  StructuredAgentSessionInputNotAdmitted,
+  type StructuredAgentSessionAdmitHostInput,
+  type StructuredAgentSessionInputAdmission
 } from './structured-agent-session-input-admission'
 
 export async function accountSwitchRefreshDue(
@@ -72,9 +73,13 @@ export function createFreshInputAdmission(
       }
       await validate(signal)
       if (verifying) {
+        const child = getBinding()
         await kind.verify()
         // No more awaits: saved permissions and tool epochs can change during verification.
         signal?.throwIfAborted()
+        if (child !== getBinding() || child.phase !== 'ready' || child.close) {
+          throw new StructuredAgentSessionInputNotAdmitted()
+        }
         if (mode !== deps.immediatePermission?.(sessionId) || needsPermission()) {
           return { kind: 'acquire' as const, reason: 'permission' as const }
         }

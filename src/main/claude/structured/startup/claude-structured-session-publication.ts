@@ -45,11 +45,15 @@ export function claudeSessionInitialization(input: {
   const { launch, proof, contextActivity, onLateRefusal, startup, naming, connection } = input
   const launchExternalAuth = claudeLaunchExternalAuth(launch.env)
   const launchSendsCustomAuthHeader = launchExternalAuth.customAuthHeader === true
-  const eager = naming || launch.projectProof
+  const { projectProof } = launch
+  const eager = naming || projectProof
+  const retainedProject = Boolean(projectProof && keptClaudeAgentRelay(connection))
+  let retainedProof: Promise<void> | undefined
   const facts = eager
     ? readClaudeStartupFacts({
         connection,
         initProof: proof,
+        retainedProject,
         sessionId: naming?.chat ?? input.sessionId ?? launch.providerSessionId,
         providerSessionId: launch.providerSessionId,
         resumesTranscript: launch.resumesTranscript,
@@ -58,7 +62,14 @@ export function claudeSessionInitialization(input: {
         emit: input.emit,
         requestTimeoutMs: input.requestTimeoutMs
       }).then(async (result) => {
-        await launch.projectProof?.assertInitialization(result, connection)
+        const check = projectProof?.assertInitialization(result, connection)
+        if (retainedProject) {
+          // Replaying ongoing work must not wait for, or close on, a failed input check.
+          retainedProof = check
+          void check?.catch(() => {})
+        } else {
+          await check
+        }
         return result
       })
     : undefined
@@ -89,7 +100,12 @@ export function claudeSessionInitialization(input: {
     launchSendsCustomAuthHeader,
     launchExternalAuth,
     ...(launch.accountRecipe ? { accountRecipe: launch.accountRecipe } : {}),
-    verifyProjectAccount: launch.projectProof?.verify ?? launch.checkProjectAccount,
+    verifyProjectAccount: projectProof
+      ? async (prompt, child) => {
+          await retainedProof
+          return projectProof.verify(prompt, child)
+        }
+      : launch.checkProjectAccount,
     resumesTranscript: launch.resumesTranscript,
     claudeConfigDir: launch.claudeConfigDir,
     cwd: launch.cwd,

@@ -146,19 +146,26 @@ export class ClaudeProjectAccounts {
     return (await this.readPolicy().catch(() => true)) !== null
   }
 
-  private async managed(
-    projectIdentity: string,
-    previous?: Extract<ClaudeAccountRecipe, { route: 'managed' }>
-  ): Promise<ClaudeAccountRecipe> {
-    const matches = this.router
-      .savedAccounts()
-      .filter((account) => managedIdentity(account) === projectIdentity)
-    if (matches.length !== 1 || (previous && previous.accountId !== matches[0].id)) {
+  private managedRow(projectIdentity: string, accountId?: string) {
+    const rows = this.router.savedAccounts()
+    const matches = rows.filter((account) => managedIdentity(account) === projectIdentity)
+    if (
+      matches.length !== 1 ||
+      (accountId !== undefined && accountId !== matches[0].id) ||
+      rows.filter((row) => row.id === matches[0].id).length !== 1
+    ) {
       throw new Error(
         'The Claude project account must match one local managed subscription in Accounts settings.'
       )
     }
-    const { id: accountId, managedAuthPath } = matches[0]
+    return matches[0]
+  }
+
+  private async managed(
+    projectIdentity: string,
+    previous?: Extract<ClaudeAccountRecipe, { route: 'managed' }>
+  ) {
+    const { id: accountId, managedAuthPath } = this.managedRow(projectIdentity, previous?.accountId)
     const canonical = this.router.accountHome(accountId)
     const home = managedAuthPath || canonical
     if (
@@ -168,16 +175,32 @@ export class ClaudeProjectAccounts {
       throw new Error('Orca could not match the recorded Claude account home.')
     }
     // Claude keys secure storage by the original path spelling, including symlinks.
-    return { route: 'managed', accountId, home: previous?.home ?? home, projectIdentity }
+    const recipe: ClaudeAccountRecipe = {
+      route: 'managed',
+      accountId,
+      home: previous?.home ?? home,
+      projectIdentity
+    }
+    const assertCurrent = () => {
+      const row = this.managedRow(projectIdentity, accountId)
+      if (
+        row.managedAuthPath !== managedAuthPath ||
+        this.router.accountHome(accountId) !== canonical
+      ) {
+        throw new Error('The Claude account home changed.')
+      }
+    }
+    assertCurrent()
+    return { recipe, assertCurrent }
   }
 
-  async check(recipe?: ClaudeAccountRecipe): Promise<void> {
+  async check(recipe?: ClaudeAccountRecipe) {
     if (!recipe) {
       if (await this.configured()) {
         throw new Error('Restart this Claude chat to verify its project account.')
       }
     } else if (recipe.route === 'managed' && recipe.projectIdentity) {
-      await this.managed(recipe.projectIdentity, recipe)
+      return (await this.managed(recipe.projectIdentity, recipe)).assertCurrent
     } else if (
       recipe.route !== 'system' ||
       recipe.configDir !== null ||
@@ -185,6 +208,7 @@ export class ClaudeProjectAccounts {
     ) {
       throw new Error('Restore the original Claude sign-in to continue this chat.')
     }
+    return undefined
   }
 
   async recipe(
@@ -238,7 +262,7 @@ export class ClaudeProjectAccounts {
         projectIdentity
       }
     }
-    return this.managed(projectIdentity)
+    return (await this.managed(projectIdentity)).recipe
   }
 }
 
@@ -256,6 +280,15 @@ export async function protectsClaudeProject(record: AgentSessionRecord): Promise
     (record.acquiredAccount !== undefined && !receipt && !staleUnboundClaudeAccount(record)) ||
     (await getClaudeProjectAccounts()?.configured())
   )
+}
+
+export async function unprotectedClaudeCuts<T extends { record?: AgentSessionRecord | null }>(
+  cuts: readonly T[]
+): Promise<T[]> {
+  const protectedCuts = await Promise.all(
+    cuts.map(({ record }) => record && protectsClaudeProject(record))
+  )
+  return cuts.filter((_, index) => !protectedCuts[index])
 }
 
 export type ClaudeNamingTarget = Pick<ClaudeNamingInputs, 'home' | 'projectIdentity'> &
