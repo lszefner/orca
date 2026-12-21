@@ -1,4 +1,6 @@
-import { resolveQualifiedWorktreeExecutionOwner } from '@/lib/workspace/ownership/qualified-worktree-execution-owner'
+import { parseWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
+import { resolveQualifiedIndexedFolderWorkspace } from '@/store/folder-workspaces/folder-workspace-record-index'
+import { resolveProjectPaneWorktree } from '@/lib/workspace/activation/worktree-activation'
 import { worktreeOwnerIdentity } from '@/lib/workspace/ownership/workspace-catalog-owner-index'
 import { selectWorktreesByRepo } from '@/store/workspaces/catalog/workspace-record-fields'
 import type { AppState } from '@/store/types'
@@ -16,8 +18,8 @@ export function gitPaneOwner(
   if (!id) {
     return null
   }
-  const resolved = resolveQualifiedWorktreeExecutionOwner(worktreesByRepo, repos, id)
-  if (!resolved?.owner) {
+  const resolved = resolveProjectPaneWorktree(worktreesByRepo, repos, id)
+  if (!resolved) {
     return null
   }
   const { hostId, worktree } = resolved
@@ -28,10 +30,23 @@ export function activateProjectPane(owner: ProjectPaneOwner): boolean {
   const state = useAppStore.getState()
   if (
     !isWorkspaceOwnedByThisWindow(owner.id, owner.hostId) ||
-    (owner.ownerKey &&
-      gitPaneOwner(selectWorktreesByRepo(state), state.repos, owner.id)?.ownerKey !==
-        owner.ownerKey) ||
     getResolvedExecutionHostIdForWorktree(state, owner.id) !== owner.hostId
+  ) {
+    return false
+  }
+  const scope = parseWorkspaceKey(owner.id)
+  if (scope?.type === 'folder') {
+    const folder = resolveQualifiedIndexedFolderWorkspace(state, scope.folderWorkspaceId)
+    if (
+      folder.kind !== 'selected' ||
+      folder.value.hostId !== owner.hostId ||
+      folder.value.workspace.isArchived
+    ) {
+      return false
+    }
+  } else if (
+    !owner.ownerKey ||
+    gitPaneOwner(selectWorktreesByRepo(state), state.repos, owner.id)?.ownerKey !== owner.ownerKey
   ) {
     return false
   }
