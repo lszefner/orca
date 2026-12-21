@@ -83,6 +83,12 @@ export function useWorktreePointerDragWindowEvents(args: {
       clearWorktreeDrag()
     }
 
+    const handleBlur = (): void => {
+      if (worktreePointerDragRef.current) {
+        clearWorktreeDrag()
+      }
+    }
+
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape' || !worktreePointerDragRef.current) {
         return
@@ -99,12 +105,16 @@ export function useWorktreePointerDragWindowEvents(args: {
     window.addEventListener('pointermove', handlePointerMove, { capture: true })
     window.addEventListener('pointerup', handlePointerUp, { capture: true })
     window.addEventListener('pointercancel', handlePointerCancel, { capture: true })
+    window.addEventListener('lostpointercapture', handlePointerCancel, { capture: true })
+    window.addEventListener('blur', handleBlur)
     return () => {
       removeAppKeyListener('keydown', handleKeyDown)
       stopTrackingPenContacts()
       window.removeEventListener('pointermove', handlePointerMove, { capture: true })
       window.removeEventListener('pointerup', handlePointerUp, { capture: true })
       window.removeEventListener('pointercancel', handlePointerCancel, { capture: true })
+      window.removeEventListener('lostpointercapture', handlePointerCancel, { capture: true })
+      window.removeEventListener('blur', handleBlur)
     }
   }, [
     beginWorktreePointerDrag,

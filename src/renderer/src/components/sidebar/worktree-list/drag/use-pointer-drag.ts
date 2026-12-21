@@ -58,7 +58,7 @@ export function useWorktreePointerDrag(args: {
   } = args
   const {
     worktreePointerDragRef,
-    suppressWorktreeClickUntilRef,
+    suppressedPointerIdsRef,
     setWorktreeDragState,
     setDragOverStatus,
     setPinDragOver
@@ -248,15 +248,29 @@ export function useWorktreePointerDrag(args: {
     ]
   )
 
+  const consumeDragClick = useCallback(
+    (event: MouseEvent) => {
+      if (
+        event.detail === 0 ||
+        !(event instanceof PointerEvent) ||
+        !suppressedPointerIdsRef.current.includes(event.pointerId)
+      ) {
+        return false
+      }
+      suppressedPointerIdsRef.current = []
+      return true
+    },
+    [suppressedPointerIdsRef]
+  )
+
   const handleWorktreeRowClickCapture = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      if (event.detail === 0 || window.performance.now() >= suppressWorktreeClickUntilRef.current) {
-        return
+      if (consumeDragClick(event.nativeEvent)) {
+        event.preventDefault()
+        event.stopPropagation()
       }
-      event.preventDefault()
-      event.stopPropagation()
     },
-    [suppressWorktreeClickUntilRef]
+    [consumeDragClick]
   )
 
   useWorktreePointerDragWindowEvents({
@@ -269,13 +283,15 @@ export function useWorktreePointerDrag(args: {
   })
 
   useEffect(() => {
-    const handlePointerDown = (): void => {
+    const handlePointerDown = (event: PointerEvent): void => {
       // A new press starts a separate gesture, even immediately after a drop.
-      suppressWorktreeClickUntilRef.current = 0
+      if (suppressedPointerIdsRef.current.includes(event.pointerId)) {
+        suppressedPointerIdsRef.current = []
+      }
     }
 
     const handleClick = (event: MouseEvent): void => {
-      if (event.detail === 0 || window.performance.now() >= suppressWorktreeClickUntilRef.current) {
+      if (!consumeDragClick(event)) {
         return
       }
       event.preventDefault()
@@ -289,7 +305,7 @@ export function useWorktreePointerDrag(args: {
       document.removeEventListener('pointerdown', handlePointerDown, true)
       document.removeEventListener('click', handleClick, true)
     }
-  }, [suppressWorktreeClickUntilRef])
+  }, [consumeDragClick, suppressedPointerIdsRef])
 
   return { handleWorktreeRowPointerDown, handleWorktreeRowClickCapture }
 }
