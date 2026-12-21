@@ -2,6 +2,7 @@ import {
   findIndexedRepoOwner,
   findIndexedRepoOwnerForHost
 } from '@/lib/workspace/ownership/repo-owner-index'
+import { getIndexedWorktreesById } from '@/store/slices/worktrees/listing/worktree-catalog-index'
 import { worktreeCatalogVersionKey } from '@/store/slices/worktrees/listing/worktree-catalog-version-state'
 import { getRepoIdFromWorktreeId } from '../../../../../shared/worktree/id'
 import {
@@ -142,19 +143,23 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
     startupWorktreeRefreshCompleted &&
     activeView === 'terminal' &&
     CSS.supports('position-anchor', '--project')
-  // Keep a pending host's slot on disk without projecting its surface during a partial scan.
+  const worktreesByRepo = useAppStoreKey('worktreesByRepo')
+  // Pending hosts and host twins keep their saved slots without projecting a surface.
   function retain(key: string): boolean {
     if (byKey.has(key)) {
       return true
     }
     const host = getExecutionHostIdFromWorktreeHostIdentity(key)
     const id = getWorktreeIdFromHostIdentity(key)
-    return Boolean(
-      host &&
-      isWorkspaceOwnedByThisWindow(id, host) &&
-      !authority[worktreeCatalogVersionKey(getRepoIdFromWorktreeId(id), host)] &&
-      (host !== 'local' || findIndexedRepoOwnerForHost(repos, getRepoIdFromWorktreeId(id), host))
-    )
+    if (!host || !isWorkspaceOwnedByThisWindow(id, host)) {
+      return false
+    }
+    const repoId = getRepoIdFromWorktreeId(id)
+    if (!authority[worktreeCatalogVersionKey(repoId, host)]) {
+      return host !== 'local' || Boolean(findIndexedRepoOwnerForHost(repos, repoId, host))
+    }
+    const rows = getIndexedWorktreesById(worktreesByRepo, id)
+    return rows.length > 1 && rows.some((row) => row.hostId === host)
   }
   const next =
     enabled && stored ? selectProjectPane(stored, getWorktreeHostIdentity(active), retain) : null
