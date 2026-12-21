@@ -94,10 +94,8 @@ async function assertSubscriptionSettings(
 ): Promise<void> {
   const files = [claudeManagedSettingsFile(env), join(home, 'settings.json')]
   for (let folder = await realpath(cwd); ; folder = dirname(folder)) {
-    files.push(
-      join(folder, '.claude', 'settings.json'),
-      join(folder, '.claude', 'settings.local.json')
-    )
+    const dir = join(folder, '.claude')
+    files.push(join(dir, 'settings.json'), join(dir, 'settings.local.json'))
     if (folder === dirname(folder)) {
       break
     }
@@ -110,11 +108,8 @@ async function assertSubscriptionSettings(
         }
         throw error
       })
-      if (text === null) {
-        return
-      }
-      if (!settings.safeParse(JSON.parse(text)).success) {
-        throw new Error('Conflicting Claude settings.')
+      if (text !== null) {
+        settings.parse(JSON.parse(text))
       }
     })
   )
@@ -134,22 +129,22 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch) {
     inheritedEnv: withoutInheritedClaudeConfigDir(process.env),
     envToDelete: launch.envToDelete
   })
-  if (
-    launch.configuredProgram ||
-    launch.prefixArgs?.some((arg) => /^--settings(?:=|$)/.test(arg)) ||
-    Object.hasOwn(launch.options.extraArgs ?? {}, 'settings')
-  ) {
-    throw new Error('Use the standard Claude Code command and settings for this project account.')
-  }
-  if (
-    hasOverride(env) ||
-    launch.claudeConfigDir !== recipe.home ||
-    env.CLAUDE_CONFIG_DIR !== (recipe.route === 'managed' ? recipe.home : undefined)
-  ) {
-    throw new Error('Remove conflicting Claude authentication environment variables.')
-  }
   const pathKey = (path: string) => normalizeRuntimePathForLocalPlatform(path, process.platform)
   const verify = async () => {
+    if (
+      launch.configuredProgram ||
+      launch.prefixArgs?.some((arg) => /^--settings(?:=|$)/.test(arg)) ||
+      Object.hasOwn(launch.options.extraArgs ?? {}, 'settings')
+    ) {
+      throw new Error('Use the standard Claude Code command and settings for this project account.')
+    }
+    if (
+      hasOverride(env) ||
+      launch.claudeConfigDir !== recipe.home ||
+      env.CLAUDE_CONFIG_DIR !== (recipe.route === 'managed' ? recipe.home : undefined)
+    ) {
+      throw new Error('Remove conflicting Claude authentication environment variables.')
+    }
     const assertCurrent = await launch.checkProjectAccount?.()
     if (recipe.route === 'managed' && !assertCurrent) {
       throw new Error('Claude could not verify the saved project account.')
@@ -182,9 +177,9 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch) {
       'Claude could not verify the assigned subscription. Restore its sign-in and retry with an up-to-date CLI.'
     )
   }
-  const { identity: expected, assertCurrent } = await verify()
-  assertCurrent?.()
-  let initialized: { connection: Connection; timeoutMs?: number } | undefined
+  const fresh = launch.projectKeptPid ? undefined : await verify()
+  fresh?.assertCurrent?.()
+  let initialized: { connection: Connection; identity: string; timeoutMs?: number } | undefined
   return {
     async verify(prompt: string | null, connection: Connection) {
       if (!initialized || connection !== initialized.connection) {
@@ -192,12 +187,8 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch) {
       }
       // Refuse new input without closing a retained agent that may still owe work.
       const kept = keptClaudeAgentRelay(connection)
-      if (
-        kept &&
-        (!kept.rootAuth ||
-          kept.rootAuth.externalApiKey ||
-          kept.rootAuth.sessionId !== launch.providerSessionId)
-      ) {
+      const root = kept?.rootAuth
+      if (kept && (!root || root.externalApiKey || root.sessionId !== launch.providerSessionId)) {
         throw new Error('Finish active work and restart to verify the Claude sign-in.')
       }
       if (/^\/(?:login|logout|resume)(?:\s|$)/i.test(prompt ?? '')) {
@@ -205,27 +196,33 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch) {
       }
       await assertEffectiveSettings(connection, initialized.timeoutMs)
       const current = await verify()
-      if (current.identity !== expected) {
+      if (current.identity !== initialized.identity) {
         throw new Error('The Claude account changed. Restore the original sign-in for this chat.')
       }
       return current.assertCurrent
     },
     async assertInitialization(facts: ClaudeInitializeFacts, connection: Connection) {
       const kept = keptClaudeAgentRelay(connection)
-      if (kept && (!launch.projectKeptPid || connection.pid !== launch.projectKeptPid)) {
-        throw new Error('Orca could not verify the retained Claude process.')
-      }
       const account = initialize.safeParse(facts.initialization).data?.account
+      const identity = account && claudeProjectIdentity(account.email, account.organization)
       if (
+        !identity ||
         claudeUsesExternalAuth({ init: facts.init }) ||
         claudeUsesExternalAuth(facts) ||
-        !account ||
-        claudeProjectIdentity(account.email, account.organization) !== expected
+        (kept
+          ? !launch.projectKeptPid || connection.pid !== launch.projectKeptPid
+          : identity !== fresh?.identity)
       ) {
+        // A retained agent can replay without ever being authorized for input.
+        if (kept) {
+          return
+        }
         throw new Error('Claude initialized under a different or unverifiable project account.')
       }
-      await assertEffectiveSettings(connection, facts.requestTimeoutMs)
-      initialized = { connection, timeoutMs: facts.requestTimeoutMs }
+      if (!kept) {
+        await assertEffectiveSettings(connection, facts.requestTimeoutMs)
+      }
+      initialized = { connection, identity, timeoutMs: facts.requestTimeoutMs }
     }
   }
 }

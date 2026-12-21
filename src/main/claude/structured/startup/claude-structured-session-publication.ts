@@ -48,7 +48,6 @@ export function claudeSessionInitialization(input: {
   const { projectProof } = launch
   const eager = naming || projectProof
   const retainedProject = Boolean(projectProof && keptClaudeAgentRelay(connection))
-  let retainedProof: Promise<void> | undefined
   const facts = eager
     ? readClaudeStartupFacts({
         connection,
@@ -62,14 +61,7 @@ export function claudeSessionInitialization(input: {
         emit: input.emit,
         requestTimeoutMs: input.requestTimeoutMs
       }).then(async (result) => {
-        const check = projectProof?.assertInitialization(result, connection)
-        if (retainedProject) {
-          // Replaying ongoing work must not wait for, or close on, a failed input check.
-          retainedProof = check
-          void check?.catch(() => {})
-        } else {
-          await check
-        }
+        await projectProof?.assertInitialization(result, connection)
         return result
       })
     : undefined
@@ -100,12 +92,7 @@ export function claudeSessionInitialization(input: {
     launchSendsCustomAuthHeader,
     launchExternalAuth,
     ...(launch.accountRecipe ? { accountRecipe: launch.accountRecipe } : {}),
-    verifyProjectAccount: projectProof
-      ? async (prompt, child) => {
-          await retainedProof
-          return projectProof.verify(prompt, child)
-        }
-      : launch.checkProjectAccount,
+    verifyProjectAccount: projectProof?.verify ?? launch.checkProjectAccount,
     resumesTranscript: launch.resumesTranscript,
     claudeConfigDir: launch.claudeConfigDir,
     cwd: launch.cwd,

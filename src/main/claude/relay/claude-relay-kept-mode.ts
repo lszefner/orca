@@ -139,7 +139,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function readKeptFrame(line: string): Record<string, unknown> | undefined {
+export function readKeptFrame(line: string): Record<string, unknown> | undefined {
   try {
     const frame: unknown = JSON.parse(line)
     return isRecord(frame) ? frame : undefined

@@ -23,6 +23,7 @@ import { relayedClaudeChildTree } from './claude-relayed-child-tree'
 import {
   claudeKeptLaunchOutgrown,
   feedClaudeKeptModeLines,
+  readKeptFrame,
   type ClaudeKeptMode
 } from './claude-relay-kept-mode'
 import { createClaudeKeptLinePump } from './claude-kept-line-pump'
@@ -82,16 +83,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** The kept agent's answer to the first app's `initialize`. */
 function keptInitialization(line: string | null): unknown {
-  if (line === null) {
-    return {}
-  }
-  try {
-    const message: unknown = JSON.parse(line)
-    const response = isRecord(message) && isRecord(message.response) ? message.response : null
-    return response && 'response' in response ? response.response : {}
-  } catch {
-    return {}
-  }
+  const response = line && readKeptFrame(line)?.response
+  return isRecord(response) && 'response' in response ? response.response : {}
 }
 
 /**
@@ -106,8 +99,13 @@ export function claudeChatConnectionOpener(
   /** App-bound grants and ephemeral runs end with this app, outside the daemon. */
   {
     appBoundGrants,
+    projectKeptPid,
     options
-  }: { appBoundGrants?: true; options?: { persistSession?: boolean } } = {}
+  }: {
+    appBoundGrants?: true
+    projectKeptPid?: number | null
+    options?: { persistSession?: boolean }
+  } = {}
 ): (
   launch: ClaudeStreamJsonLaunch,
   handlers: ClaudeStreamJsonConnectionHandlers
@@ -119,13 +117,19 @@ export function claudeChatConnectionOpener(
     traceRelayFallback('its session is ephemeral')
   }
   const appBound = appBoundGrants || ephemeral ? (true as const) : undefined
-  return async (launch, handlers) =>
+  return async (launch, handlers) => {
     // A kept agent is reattached whatever this launch's grants: it carries the ones it started with.
-    (await openKeptClaudeAgentConnection(chatKey, launch, handlers, appBound)) ??
-    (open ?? (await import('../claude-stream-json-connection')).openClaudeStreamJsonConnection)(
-      appBound ? launch : { ...launch, relayChatKey: chatKey },
-      handlers
-    )
+    const kept = await openKeptClaudeAgentConnection(chatKey, launch, handlers, appBound)
+    if (kept) {
+      return kept
+    }
+    if (projectKeptPid) {
+      throw new Error('The retained Claude process ended. Retry to verify a new launch.')
+    }
+    return (
+      open ?? (await import('../claude-stream-json-connection')).openClaudeStreamJsonConnection
+    )(appBound ? launch : { ...launch, relayChatKey: chatKey }, handlers)
+  }
 }
 
 /** The agent had already ended, or the daemon answered with a refusal; a lost reply proves nothing. */
@@ -210,13 +214,8 @@ export async function openKeptClaudeAgentConnection(
   })
   const inbox = createClaudeUserMessageQueue()
   const deliver = (line: string): void => {
-    let message: unknown
-    try {
-      message = JSON.parse(line)
-    } catch {
-      return
-    }
-    if (!isRecord(message) || responder.observe(message) || keptQuery.observe(message)) {
+    const message = readKeptFrame(line)
+    if (!message || responder.observe(message) || keptQuery.observe(message)) {
       return
     }
     if (typeof message.type === 'string' && TRANSPORT_TYPES.has(message.type)) {

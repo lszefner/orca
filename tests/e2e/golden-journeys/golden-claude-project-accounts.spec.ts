@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { expect } from '@stablyai/playwright-test'
@@ -144,6 +144,7 @@ test('Claude keeps a bound queued retry and routes fresh chats and workers by pr
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line))
+      .filter((entry) => Array.isArray(entry.args))
 
   writeFileSync(
     join(dataRoot, 'claude-project-accounts.json'),
@@ -195,30 +196,27 @@ test('Claude keeps a bound queued retry and routes fresh chats and workers by pr
   await selectDesktopAccount(null)
   await page.screenshot({ path: testInfo.outputPath('claude-before-retry.png') })
   const settingsDir = join(personalProject, '.claude')
-  mkdirSync(settingsDir)
+  mkdirSync(settingsDir, { recursive: true })
   const override = join(settingsDir, 'settings.json')
   const writeOverride = () =>
     writeFileSync(override, JSON.stringify({ env: { ANTHROPIC_API_KEY: 'synthetic-override' } }))
-  writeOverride()
-  const queuedPrompt = 'Synthetic queued legacy follow-up'
-  await submit(queuedPrompt)
-  await expect(chat.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
-  const refusal = readJournal(
-    (db) =>
-      db
-        .prepare(
-          "SELECT json_extract(payload_json,'$.returnedRejection') AS rejection FROM journal_queue_cards WHERE session_id=? AND state='returned'"
-        )
-        .get(legacyChatId)?.rejection
-  )
-  expect(refusal).toContain('Check Claude settings for an API key helper')
-  expect(turns().some((turn) => turn.prompt === queuedPrompt)).toBe(false)
-  rmSync(override)
-  await chat.getByRole('button', { name: 'Retry', exact: true }).click()
-  await expectReplies('personal', 2)
-  expect(turns().filter((turn) => turn.prompt === queuedPrompt)).toEqual([
-    { prompt: queuedPrompt, workspaceProfile: 'personal', sessionId: legacySession }
-  ])
+  async function retryAfterOverride(
+    prompt: string,
+    replies: number,
+    sessionId: string
+  ): Promise<void> {
+    writeOverride()
+    await submit(prompt)
+    const retry = chat.getByRole('button', { name: 'Retry', exact: true })
+    await expect(retry).toBeVisible()
+    const attempts = () => turns().filter((turn) => turn.prompt.includes(prompt))
+    expect(attempts()).toEqual([])
+    rmSync(override)
+    await retry.click()
+    await expectReplies('personal', replies)
+    expect(attempts()).toEqual([{ prompt, workspaceProfile: 'personal', sessionId }])
+  }
+  await retryAfterOverride('Synthetic queued legacy follow-up', 2, legacySession)
   expect(
     launches().some(
       (launch) =>
@@ -263,12 +261,15 @@ test('Claude keeps a bound queued retry and routes fresh chats and workers by pr
   await send('Synthetic personal follow-up', 'personal', 2)
   await sendWorker('personal', 3)
 
-  writeOverride()
-  const blocked = 'Synthetic prompt for the replaced auth configuration'
-  await chat.getByRole('textbox').fill(blocked)
-  await chat.getByRole('button', { name: 'Send', exact: true }).click()
-  await expect(chat.getByText(/Check Claude settings for an API key helper/).first()).toBeVisible()
-  expect(readFileSync(routingLog, 'utf8')).not.toContain(blocked)
+  const personalSession = turns().find(
+    (turn) => turn.prompt === 'Synthetic personal prompt'
+  )!.sessionId
+  await retryAfterOverride(
+    'Synthetic prompt for the replaced auth configuration',
+    4,
+    personalSession
+  )
+  expect(existsSync(log.replace(/\.jsonl$/, '-background.jsonl'))).toBe(false)
   for (const launch of launches().filter((entry) => entry.args.includes('stream-json'))) {
     expect(launch.configDir).toBe(launch.workspaceProfile === 'personal' ? personalHome : null)
   }

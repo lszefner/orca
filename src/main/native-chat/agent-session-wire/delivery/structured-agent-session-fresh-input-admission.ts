@@ -1,3 +1,4 @@
+import { refuseLiveInput } from '../providers/structured-agent-session-dispatch-input'
 import { waitForPromiseWithSignal } from '../../../../shared/concurrency/abort-signal-reason'
 import type { AgentJournalSubmission } from '../../../../shared/agent-session/journal/agent-session-journal-types'
 import type {
@@ -83,8 +84,14 @@ export function createFreshInputAdmission(
         if (mode !== deps.immediatePermission?.(sessionId) || needsPermission()) {
           return { kind: 'acquire' as const, reason: 'permission' as const }
         }
-        if ((!retained || !outdated) && deps.launchToolsRefreshDue?.outdated?.(sessionId)) {
-          return { kind: 'acquire' as const, reason: 'tools' as const }
+        if (deps.launchToolsRefreshDue?.outdated?.(sessionId)) {
+          if (outdated && !retained) {
+            // An unreadable list leaves the same idle child stale across reacquisition.
+            refuseLiveInput()
+          }
+          if (!outdated) {
+            return { kind: 'acquire' as const, reason: 'tools' as const }
+          }
         }
       }
       admission = enqueue(mode ?? 'own', retained === true, body)
