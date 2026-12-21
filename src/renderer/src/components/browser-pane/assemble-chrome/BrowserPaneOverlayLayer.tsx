@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo } from 'react'
+import { memo, useCallback, useContext, useEffect, useMemo } from 'react'
 import {
   listBrowserPageViewportIdsInSlot,
   registerBrowserOverlaySlotViewport
@@ -27,6 +27,7 @@ import { ClientHostedBrowserHostRowPane } from './client-hosted/client-hosted-br
 import { useViewedTeammateName } from '@/components/bots/people/use-viewed-teammate-name'
 import { useAnyBrowserPageMountAdmission } from '../host-guest/retention/browser-page-mount-admission'
 import { BrowserExtensionSidePanelDock } from '../extension-side-panel/BrowserExtensionSidePanelDock'
+import { ProjectPaneFocusContext } from '@/components/terminal/workbench/project-panes'
 import { appStoreActions } from '@/store/actions'
 
 // Why: Electron <webview> destroys its guest on DOM reparent, so BrowserPanes render at worktree level and moving a tab between groups only swaps the overlay's CSS position-anchor.
@@ -175,6 +176,7 @@ const BrowserPaneOverlayLayer = memo(function BrowserPaneOverlayLayer({
       focusedGroupId: state.activeGroupIdByWorktree[worktreeId]
     }))
   )
+  const projectPane = useContext(ProjectPaneFocusContext)
   const focusGroup = appStoreActions.focusGroup
   const isFloatingWorkspace = isFloatingWorkspaceId(worktreeId)
   const knownFocusedGroupId = useMemo(
@@ -224,16 +226,32 @@ const BrowserPaneOverlayLayer = memo(function BrowserPaneOverlayLayer({
     return window.api.ui.onBrowserPagePointerDown(({ browserPageId }) => {
       const state = useAppStore.getState()
       const owner = resolveBrowserWorkspaceOwner(state, browserPageId, worktreeId)
-      const groupId = owner
+      const tab = owner
         ? state.unifiedTabsByWorktree[worktreeId]?.find(
             (tab) => tab.contentType === 'browser' && tab.entityId === owner.workspaceId
-          )?.groupId
+          )
         : undefined
-      if (groupId) {
-        focusOwningGroup(groupId)
+      if (!tab) {
+        return
       }
+      if (projectPane) {
+        const group = state.groupsByWorktree[worktreeId]?.find((group) => group.id === tab.groupId)
+        const workspace = state.browserTabsByWorktree[worktreeId]?.find(
+          (item) => item.id === tab.entityId
+        )
+        const pages = state.browserPagesByWorkspace[tab.entityId]
+        const activePage = pages?.find((page) => page.id === workspace?.activePageId) ?? pages?.[0]
+        if (
+          group?.activeTabId !== tab.id ||
+          activePage?.id !== browserPageId ||
+          !projectPane.activate()
+        ) {
+          return
+        }
+      }
+      focusOwningGroup(tab.groupId)
     })
-  }, [focusOwningGroup, isWorktreeActive, worktreeId])
+  }, [focusOwningGroup, isWorktreeActive, projectPane, worktreeId])
 
   return (
     <>
@@ -242,7 +260,8 @@ const BrowserPaneOverlayLayer = memo(function BrowserPaneOverlayLayer({
         const isActive = Boolean(isWorktreeActive && assignment && assignment.isActiveInGroup)
         const inFocusedGroup =
           knownFocusedGroupId !== undefined && assignment?.groupId === knownFocusedGroupId
-        const chromeShortcutScope: BrowserChromeShortcutScope = !isActive
+        const acceptsShortcuts = isActive && projectPane?.focused !== false
+        const chromeShortcutScope: BrowserChromeShortcutScope = !acceptsShortcuts
           ? 'inactive'
           : // Why: 'focused' means the main window's focused split, so a floating browser answers only its own chords.
             isFloatingWorkspace
