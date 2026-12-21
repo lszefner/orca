@@ -1,0 +1,285 @@
+import {
+  findIndexedRepoOwner,
+  findIndexedRepoOwnerForHost
+} from '@/lib/workspace/ownership/repo-owner-index'
+import { worktreeCatalogVersionKey } from '@/store/slices/worktrees/listing/worktree-catalog-version-state'
+import { getRepoIdFromWorktreeId } from '../../../../../shared/worktree/id'
+import {
+  getWorktreeHostIdentity,
+  getWorktreeIdFromHostIdentity,
+  getExecutionHostIdFromWorktreeHostIdentity
+} from '../../../../../shared/worktree/host-qualified-identity'
+import {
+  hasWindowOwnershipSnapshotHydrated,
+  isMainWindow,
+  isWorkspaceOwnedByThisWindow,
+  useWindowOwnershipSnapshot
+} from '@/lib/workspace/ownership/window-ownership-client'
+import { useCallback, useLayoutEffect, useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { useAppStore } from '@/store'
+import { appStoreActions } from '@/store/actions'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
+import { useAllWorktrees } from '@/store/slices/worktrees/listing/use-worktree-catalog'
+import { isSplitLandingGroup } from '@/store/slices/tabs/split-landing-groups'
+import { activateWorktreeFromSidebar } from '@/lib/workspace/activation/sidebar-worktree-activation'
+import { getResolvedExecutionHostIdForWorktree } from '@/lib/workspace/ownership/resolved-worktree-execution-host'
+import { getRepoExecutionHostId } from '../../../../../shared/execution-host/execution-host'
+import { folderWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
+import { isWorktreeRetiredByRemoval } from '../../../../../shared/worktree/removal/removal-visibility'
+import {
+  buildSplitNode,
+  findClosedGroupSuccessorId,
+  removeGroupLayoutLeaf,
+  replaceLeaf,
+  updateSplitRatio
+} from '../../../../../shared/workspace-layout/tab-groups/tab-group-layout-tree'
+import { collectTabGroupLayoutGroupIds } from '../../../../../shared/workspace-layout/tab-groups/tab-group-moves'
+import {
+  landingPlacement,
+  readProjectPanes,
+  saveProjectPanes,
+  selectProjectPane
+} from './project-pane-layout'
+import { PROJECT_PANE_DROP, type ProjectPaneDrop, type ProjectPaneOwner } from './project-panes'
+import type { TerminalWorkspaceStoreController } from './use-terminal-workspace-store-bindings'
+
+function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
+  const snapshot = useWindowOwnershipSnapshot()
+  const worktrees = useAllWorktrees()
+  const repos = useAppStoreKey('repos')
+  const groups = useAppStoreKey('projectGroups')
+  return useMemo(() => {
+    const byId = new Map<string, ProjectPaneOwner>()
+    const seen = new Set<string>()
+    function add(owner: ProjectPaneOwner, hidden: boolean): void {
+      // Workbench surfaces are keyed by bare ID, so a host twin cannot safely share one.
+      if (
+        seen.has(owner.id) ||
+        hidden ||
+        !isWorkspaceOwnedByThisWindow(owner.id, owner.hostId, snapshot)
+      ) {
+        byId.delete(owner.id)
+      } else {
+        byId.set(owner.id, owner)
+      }
+      seen.add(owner.id)
+    }
+    for (const row of worktrees) {
+      const unqualified = !row.hostId && findIndexedRepoOwner(repos, row.repoId)
+      const hostId = row.hostId ?? (unqualified ? getRepoExecutionHostId(unqualified) : undefined)
+      const repo = hostId && findIndexedRepoOwnerForHost(repos, row.repoId, hostId)
+      const name = row.displayName || row.branch
+      add(
+        {
+          id: row.id,
+          hostId,
+          label: repo && repo.displayName !== name ? `${repo.displayName} / ${name}` : name
+        },
+        !repo || Boolean(repo.hiddenAt) || row.isArchived || isWorktreeRetiredByRemoval(row)
+      )
+    }
+    const groupsById = new Map(groups.map((group) => [group.id, group]))
+    for (const row of folderWorkspaces) {
+      const group = groupsById.get(row.projectGroupId)
+      add(
+        {
+          id: folderWorkspaceKey(row.id),
+          hostId: getRepoExecutionHostId({
+            executionHostId: row.executionHostId ?? group?.executionHostId,
+            connectionId: row.connectionId ?? group?.connectionId
+          }),
+          label: row.name
+        },
+        row.isArchived
+      )
+    }
+    const owners = Array.from(byId.values())
+    return {
+      repos,
+      owners,
+      byId,
+      byKey: new Map<string, ProjectPaneOwner>(
+        owners.map((owner) => [getWorktreeHostIdentity(owner), owner])
+      )
+    }
+  }, [worktrees, repos, groups, folderWorkspaces, snapshot])
+}
+
+function activate(owner: ProjectPaneOwner): boolean {
+  const state = useAppStore.getState()
+  if (
+    !isWorkspaceOwnedByThisWindow(owner.id, owner.hostId) ||
+    getResolvedExecutionHostIdForWorktree(state, owner.id) !== owner.hostId
+  ) {
+    return false
+  }
+  if (state.activeWorktreeId !== owner.id) {
+    void activateWorktreeFromSidebar(owner.id, owner.hostId)
+  }
+  return useAppStore.getState().activeWorktreeId === owner.id
+}
+
+export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
+  const {
+    activeWorktreeId,
+    activeView,
+    workspaceSessionReady,
+    startupWorktreeRefreshCompleted,
+    activeWorktreeDeferralHostId
+  } = controller
+  const { repos, owners, byId, byKey } = useOwners(controller)
+  const authority = useAppStoreKey('worktreeCatalogAuthorityByRepoHost')
+  const [stored, setStored] = useState(readProjectPanes)
+  const active = activeWorktreeId && byId.get(activeWorktreeId)
+  const enabled =
+    active &&
+    isMainWindow() &&
+    hasWindowOwnershipSnapshotHydrated() &&
+    controller.hydrationSucceeded &&
+    active.hostId === activeWorktreeDeferralHostId &&
+    workspaceSessionReady &&
+    startupWorktreeRefreshCompleted &&
+    activeView === 'terminal' &&
+    CSS.supports('position-anchor', '--project')
+  // Keep a pending host's slot on disk without projecting its surface during a partial scan.
+  function retain(key: string): boolean {
+    if (byKey.has(key)) {
+      return true
+    }
+    const host = getExecutionHostIdFromWorktreeHostIdentity(key)
+    const id = getWorktreeIdFromHostIdentity(key)
+    return Boolean(
+      host &&
+      isWorkspaceOwnedByThisWindow(id, host) &&
+      !authority[worktreeCatalogVersionKey(getRepoIdFromWorktreeId(id), host)] &&
+      (host !== 'local' || findIndexedRepoOwnerForHost(repos, getRepoIdFromWorktreeId(id), host))
+    )
+  }
+  const next =
+    enabled && stored ? selectProjectPane(stored, getWorktreeHostIdentity(active), retain) : null
+  if (enabled && next !== stored) {
+    setStored(next)
+  }
+  const panes = useMemo(
+    () => next && selectProjectPane(next, next.focused, (key) => byKey.has(key)),
+    [next, byKey]
+  )
+  useLayoutEffect(() => {
+    if (enabled) {
+      saveProjectPanes(next)
+    }
+  }, [enabled, next])
+
+  const visible = useMemo(() => {
+    const result = new Map<string, ProjectPaneOwner>()
+    for (const key of collectTabGroupLayoutGroupIds(panes?.tree)) {
+      const owner = byKey.get(key)
+      if (owner) {
+        result.set(owner.id, owner)
+      }
+    }
+    return result
+  }, [panes?.tree, byKey])
+
+  useEffect(() => {
+    for (const id of visible.keys()) {
+      appStoreActions.ensureWorktreeRootGroup(id)
+    }
+  }, [visible])
+
+  function split(
+    sourceId: string,
+    targetId: string,
+    placement: NonNullable<ReturnType<typeof landingPlacement>>,
+    landingId?: string
+  ): void {
+    const source = byId.get(sourceId)
+    const target = byId.get(targetId)
+    if (
+      !enabled ||
+      !source ||
+      !target ||
+      source === target ||
+      (panes ? !visible.has(sourceId) : sourceId !== activeWorktreeId)
+    ) {
+      return
+    }
+    const sourceKey = getWorktreeHostIdentity(source)
+    const focused = getWorktreeHostIdentity(target)
+    if (!activate(target)) {
+      return
+    }
+    if (landingId && !appStoreActions.closeEmptyGroup(sourceId, landingId)) {
+      return
+    }
+    if (visible.has(targetId)) {
+      return
+    }
+    const branch = {
+      ...buildSplitNode(sourceKey, focused, placement.direction, placement.position),
+      ratio: placement.ratio
+    }
+    setStored({ tree: panes ? replaceLeaf(panes.tree, sourceKey, branch) : branch, focused })
+  }
+
+  function openLanding(worktreeId: string, groupId: string, targetId: string): void {
+    const state = useAppStore.getState()
+    const group = state.groupsByWorktree[worktreeId]?.find((item) => item.id === groupId)
+    const placement = landingPlacement(state.layoutByWorktree[worktreeId], groupId)
+    if (placement && isSplitLandingGroup(state, worktreeId, group)) {
+      split(worktreeId, targetId, placement, groupId)
+    }
+  }
+
+  const drop = useEffectEvent((event: Event) => {
+    if (!(event instanceof CustomEvent) || !event.detail) {
+      return
+    }
+    const { worktreeId, targetId, hostId, edge }: ProjectPaneDrop = event.detail
+    if (!['left', 'right', 'top', 'bottom'].includes(edge)) {
+      return
+    }
+    if ((hostId ?? 'local') !== byId.get(targetId)?.hostId) {
+      return
+    }
+    split(worktreeId, targetId, {
+      direction: edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical',
+      position: edge === 'left' || edge === 'top' ? 'first' : 'second'
+    })
+  })
+  useEffect(() => {
+    window.addEventListener(PROJECT_PANE_DROP, drop)
+    return () => window.removeEventListener(PROJECT_PANE_DROP, drop)
+  }, [])
+
+  const close = useCallback(
+    (owner: ProjectPaneOwner): void => {
+      if (!panes) {
+        return
+      }
+      const key = getWorktreeHostIdentity(owner)
+      const focused =
+        panes.focused === key ? findClosedGroupSuccessorId(panes.tree, key) : panes.focused
+      const successor = focused && byKey.get(focused)
+      if (!successor || !activate(successor)) {
+        return
+      }
+      const tree = removeGroupLayoutLeaf(panes.tree, key)
+      setStored(tree?.type === 'split' ? { tree, focused } : null)
+    },
+    [panes, byKey]
+  )
+  function resize(path: string[], ratio: number): void {
+    setStored(
+      (current) => current && { ...current, tree: updateSplitRatio(current.tree, path, ratio) }
+    )
+  }
+  return {
+    tree: panes?.tree,
+    visible,
+    landing: enabled ? { owners, openLanding } : null,
+    activate,
+    close,
+    resize
+  }
+}

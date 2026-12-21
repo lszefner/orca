@@ -1,3 +1,5 @@
+import { ProjectPanesContext } from './project-panes'
+import { ProjectPaneFrames } from './ProjectPaneFrames'
 import { terminalViewMountTabIds } from '../workspace-mounting/terminal-provider-probe-holds'
 import { useAnyBrowserGuestNeedsPaint } from '../../browser-pane/host-guest/retention/browser-guest-paint-retention'
 import { NativeChatSurfaceHost } from '../../native-chat/pane/routing/NativeChatSurfaceHost'
@@ -28,6 +30,7 @@ export function TerminalSplitWorkspaceSurfaces({
     mountedWorktreeIdsRef,
     renderedActiveWorktreeId,
     startupTerminalTabHold,
+    projectPanes,
     workspaceSurfaces
   } = controller
   // Every browser guest has this and TerminalSurface as ancestors; both must allow compositing for remote control to receive frames.
@@ -37,7 +40,7 @@ export function TerminalSplitWorkspaceSurfaces({
   }
   const activeChatWorktreeId =
     activeView === 'terminal' && Boolean(effectiveActiveLayout) ? renderedActiveWorktreeId : null
-  return (
+  const surfaces = (
     <div
       className={`relative flex flex-1 min-w-0 min-h-0 overflow-hidden${
         effectiveActiveLayout
@@ -47,14 +50,23 @@ export function TerminalSplitWorkspaceSurfaces({
             : ' hidden'
       }`}
     >
+      {projectPanes.tree ? (
+        <ProjectPaneFrames node={projectPanes.tree} resize={projectPanes.resize} />
+      ) : null}
       {workspaceSurfaces
-        .filter((workspace) => mountedWorktreeIdsRef.current.has(workspace.id))
+        .filter(
+          (workspace) =>
+            mountedWorktreeIdsRef.current.has(workspace.id) ||
+            projectPanes.visible.has(workspace.id)
+        )
         .map((workspace) => {
           const layout = getEffectiveLayoutForWorktree(workspace.id)
           if (!layout) {
             return null
           }
-          const isVisible = activeView === 'terminal' && workspace.id === renderedActiveWorktreeId
+          const project = projectPanes.visible.get(workspace.id)
+          const focused = workspace.id === renderedActiveWorktreeId
+          const isVisible = activeView === 'terminal' && (focused || Boolean(project))
           const shouldMeasureHiddenWorktree =
             !isVisible && measurableBackgroundWorktreeIdsRef.current.has(workspace.id)
           const shouldColdParkTerminalPanes =
@@ -67,7 +79,10 @@ export function TerminalSplitWorkspaceSurfaces({
               worktreeId={workspace.id}
               worktreePath={workspace.path}
               layout={layout}
-              focusedGroupId={activeGroupIdByWorktree[workspace.id]}
+              focusedGroupId={focused ? activeGroupIdByWorktree[workspace.id] : undefined}
+              project={project}
+              activateProject={projectPanes.activate}
+              closeProject={projectPanes.close}
               isVisible={isVisible}
               shouldMeasureHiddenWorktree={shouldMeasureHiddenWorktree}
               prewarmStage={
@@ -76,7 +91,7 @@ export function TerminalSplitWorkspaceSurfaces({
                   : null
               }
               shouldColdParkTerminalPanes={shouldColdParkTerminalPanes}
-              isForceParked={forceParkedTerminalWorktreeIds.has(workspace.id)}
+              isForceParked={!project && forceParkedTerminalWorktreeIds.has(workspace.id)}
               activityTerminalPortals={activityTerminalPortals}
               backgroundMountTabIds={terminalViewMountTabIds(
                 probeHoldsByWorktreeRef.current,
@@ -96,8 +111,9 @@ export function TerminalSplitWorkspaceSurfaces({
         })}
       <NativeChatSurfaceHost
         activeWorktreeId={activeChatWorktreeId}
-        isTerminalViewActive={activeView === 'terminal'}
+        isTerminalViewActive={activeView === 'terminal' && !projectPanes.tree}
       />
     </div>
   )
+  return <ProjectPanesContext value={projectPanes.landing}>{surfaces}</ProjectPanesContext>
 }
