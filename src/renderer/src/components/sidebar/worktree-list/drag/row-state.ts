@@ -56,7 +56,7 @@ export type WorktreePointerDrag = DragPointerSession & {
   previewOffsetX: number
   previewOffsetY: number
   canDropOnProjectPane?: boolean
-  projectPaneHostId?: ProjectPaneDrop['hostId'] | null
+  projectPaneOwner?: { hostId: ProjectPaneDrop['hostId']; identity?: string }
   workspaceBoardDragPreviewRequested: boolean
   frameId: number | null
   reorderIntent: { dropIndex: number; pointerY: number; startedAt: number } | null

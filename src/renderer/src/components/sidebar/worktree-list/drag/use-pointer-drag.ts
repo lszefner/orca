@@ -20,7 +20,7 @@ import type { WorktreeDragRuntime } from './use-runtime'
 import type { WorktreeDragSession } from './use-session'
 import { useWorktreePointerDragAutoscroll } from './use-pointer-autoscroll'
 import { useWorktreePointerDragWindowEvents } from './use-pointer-window-events'
-import { projectPaneDragHost } from './project-pane-drop'
+import { projectPaneDragOwner } from './project-pane-drop'
 import { flushWorktreePointerDragFrame } from './pointer-flush'
 import { EMPTY_WORKTREE_DRAG_PREVIEW_OFFSETS, type WorktreePointerDrag } from './row-state'
 import {
@@ -221,7 +221,7 @@ export function useWorktreePointerDrag(args: {
         worktreeKey,
         draggedIds,
         pickedCopies: draggedCopies,
-        projectPaneHostId: draggedCopies.length === 1 ? projectPaneDragHost(worktree) : undefined,
+        projectPaneOwner: draggedCopies.length === 1 ? projectPaneDragOwner(worktree) : undefined,
         draggedCopies: reorderDraggedCopies,
         reorderDraggedIds,
         reorderDraggedKeys,

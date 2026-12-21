@@ -1,4 +1,5 @@
 import { resolveQualifiedWorktreeExecutionOwner } from '@/lib/workspace/ownership/qualified-worktree-execution-owner'
+import { worktreeOwnerIdentity } from '@/lib/workspace/ownership/workspace-catalog-owner-index'
 import { useAppStore } from '@/store'
 import { selectWorktreesByRepo } from '@/store/workspaces/catalog/workspace-record-fields'
 import { parseWorkspaceKey } from '../../../../../../shared/workspace/identity/workspace-scope'
@@ -12,11 +13,11 @@ import type { WorktreePointerDrag } from './row-state'
 
 const SURFACE = '[data-workspace-surface-id]:not([inert], [aria-hidden="true"])'
 
-export function projectPaneDragHost(
+export function projectPaneDragOwner(
   copy: DraggedWorktreeCopies[number]
-): ProjectPaneDrop['hostId'] | null {
+): WorktreePointerDrag['projectPaneOwner'] {
   if (parseWorkspaceKey(copy.id)?.type === 'folder') {
-    return copy.hostId
+    return { hostId: copy.hostId }
   }
   const state = useAppStore.getState()
   const owner = resolveQualifiedWorktreeExecutionOwner(
@@ -24,7 +25,13 @@ export function projectPaneDragHost(
     state.repos,
     copy.id
   )
-  return owner?.owner && (!copy.hostId || copy.hostId === owner.hostId) ? owner.hostId : null
+  if (!owner?.owner || (copy.hostId && copy.hostId !== owner.hostId)) {
+    return undefined
+  }
+  return {
+    hostId: owner.hostId,
+    identity: worktreeOwnerIdentity({ ...owner.worktree, hostId: owner.hostId })
+  }
 }
 
 export function canDragToProjectPane(drag: WorktreePointerDrag): boolean {
@@ -55,14 +62,21 @@ export function dropOnProjectPane(event: PointerEvent, drag: WorktreePointerDrag
   const zone = resolveDropZone(rect, { x, y })
   if (zone !== 'center' && drag.pickedCopies.length === 1 && worktreeId !== drag.worktreeId) {
     const { id: targetId } = drag.pickedCopies[0]
-    const hostId = drag.projectPaneHostId
-    if (hostId === null || hostId !== projectPaneDragHost(drag.pickedCopies[0])) {
+    const pickup = drag.projectPaneOwner
+    const current = projectPaneDragOwner(drag.pickedCopies[0])
+    if (
+      targetId !== drag.worktreeId ||
+      !pickup ||
+      !current ||
+      pickup.hostId !== current.hostId ||
+      pickup.identity !== current.identity
+    ) {
       return true
     }
     const edge = zone === 'up' ? 'top' : zone === 'down' ? 'bottom' : zone
     window.dispatchEvent(
       new CustomEvent<ProjectPaneDrop>(PROJECT_PANE_DROP, {
-        detail: { worktreeId, targetId, hostId, edge }
+        detail: { worktreeId, targetId, hostId: pickup.hostId, edge }
       })
     )
   }
