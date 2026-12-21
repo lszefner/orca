@@ -250,7 +250,7 @@ export function useWorktreePointerDrag(args: {
 
   const handleWorktreeRowClickCapture = useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
-      if (window.performance.now() >= suppressWorktreeClickUntilRef.current) {
+      if (event.detail === 0 || window.performance.now() >= suppressWorktreeClickUntilRef.current) {
         return
       }
       event.preventDefault()
@@ -275,7 +275,7 @@ export function useWorktreePointerDrag(args: {
     }
 
     const handleClick = (event: MouseEvent): void => {
-      if (window.performance.now() >= suppressWorktreeClickUntilRef.current) {
+      if (event.detail === 0 || window.performance.now() >= suppressWorktreeClickUntilRef.current) {
         return
       }
       event.preventDefault()
