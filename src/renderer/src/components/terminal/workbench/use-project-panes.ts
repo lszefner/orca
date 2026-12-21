@@ -42,6 +42,7 @@ import {
   saveProjectPanes,
   selectProjectPane
 } from './project-pane-layout'
+import { disambiguateProjectPaneLabels } from './project-pane-labels'
 import { PROJECT_PANE_DROP, type ProjectPaneDrop, type ProjectPaneOwner } from './project-panes'
 import type { TerminalWorkspaceStoreController } from './use-terminal-workspace-store-bindings'
 
@@ -66,10 +67,12 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
       }
       seen.add(owner.id)
     }
+    const locations = new Map<string, { path: string; group?: string }>()
     for (const row of worktrees) {
       const unqualified = !row.hostId && findIndexedRepoOwner(repos, row.repoId)
       const hostId = row.hostId ?? (unqualified ? getRepoExecutionHostId(unqualified) : undefined)
       const repo = hostId && findIndexedRepoOwnerForHost(repos, row.repoId, hostId)
+      locations.set(row.id, { path: row.path })
       const name = row.displayName || row.branch
       add(
         {
@@ -83,9 +86,11 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
     const groupsById = new Map(groups.map((group) => [group.id, group]))
     for (const row of folderWorkspaces) {
       const group = groupsById.get(row.projectGroupId)
+      const id = folderWorkspaceKey(row.id)
+      locations.set(id, { path: row.folderPath, group: group?.name })
       add(
         {
-          id: folderWorkspaceKey(row.id),
+          id,
           hostId: getRepoExecutionHostId({
             executionHostId: row.executionHostId ?? group?.executionHostId,
             connectionId: row.connectionId ?? group?.connectionId
@@ -96,6 +101,7 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
       )
     }
     const owners = Array.from(byId.values())
+    disambiguateProjectPaneLabels(owners, locations)
     return {
       repos,
       owners,
