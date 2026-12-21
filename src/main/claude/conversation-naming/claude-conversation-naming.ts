@@ -1,3 +1,4 @@
+import { protectsClaudeProject } from '../../claude-accounts/profiles/routing/claude-project-accounts'
 import { activeProviderContext } from '../../../shared/agent-session/conversation-context/agent-session-provider-context'
 import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
 import { claudeSessionIdForOrcaSession } from '../structured/lifecycle/claude-structured-session-id'
@@ -192,6 +193,9 @@ export class ClaudeConversationNaming {
       for (;;) {
         const intent = operation.latest
         try {
+          if (await protectsClaudeProject(intent.record)) {
+            return
+          }
           const inputs = await intent.inputs
           if (operation.latest !== intent) {
             continue

@@ -28,11 +28,7 @@ import { claudeStartupResultError } from '../../sdk-transport/claude-stream-json
 import * as ui from './claude-structured-plugin-ui-recovery'
 import { observeClaudeRootInit } from '../permissions/claude-permission-mode-ladder'
 import { claudeBypassRefused } from '../permissions/claude-full-access-refusal'
-import {
-  acceptsClaudeAcquisitionMessage,
-  withoutKeptClaudeUsage,
-  withClaudeAcquisitionUsage
-} from './claude-structured-acquisition-frames'
+import * as frames from './claude-structured-acquisition-frames'
 
 export async function acquireClaudeSession({
   input,
@@ -53,7 +49,7 @@ export async function acquireClaudeSession({
   let liveSession: sessionState.ClaudeSession | null = null
   let firstRootInit: sessionState.ClaudeSession['firstRootInit']
   let observedLeafUuid: string | null = null,
-    launched: ReturnType<typeof withClaudeAcquisitionUsage> | null = null
+    launched: ReturnType<typeof frames.withClaudeAcquisitionUsage> | null = null
   // Preserve the CLI diagnostic when SDK cleanup reports a generic error.
   let childEnded: Error | null = null
   const initProof = proof.createClaudeInitProof()
@@ -88,7 +84,10 @@ export async function acquireClaudeSession({
       return
     }
     const init = proof.readClaudeInit(message)
-    if (!acceptsClaudeAcquisitionMessage(message, launched, initProof) || handlePluginUi(message)) {
+    if (
+      !frames.acceptsClaudeAcquisitionMessage(message, launched, initProof) ||
+      handlePluginUi(message)
+    ) {
       return
     }
     launched?.reportUsage?.(message)
@@ -181,7 +180,7 @@ export async function acquireClaudeSession({
       previous,
       attempt
     })
-    launched = withClaudeAcquisitionUsage(input, deps.bindAccountRateLimits, launch)
+    launched = frames.withClaudeAcquisitionUsage(input, deps.bindAccountRateLimits, launch)
     const permissions = claudeLaunchPermissions({ sessionId, prompts, emit }, launch, () =>
       liveSession ? claudeBypassRefused(liveSession) : false
     )
@@ -202,7 +201,7 @@ export async function acquireClaudeSession({
         },
         {
           onMessage,
-          ...withoutKeptClaudeUsage(permissions.handlers, launched),
+          ...frames.withoutKeptClaudeUsage(permissions.handlers, launched),
           onFault: childFailed,
           onExit: permissions.closeThen((error, exit) => {
             if (exit?.expected) {
@@ -221,6 +220,8 @@ export async function acquireClaudeSession({
       )
     )
     attempt.connection = connection
+    launch.projectProof?.assertInitialization(await connection.initializationResult())
+    acquisitions.assertCurrent(sessionId, attempt)
     naming?.attach(connection)
     unbindReadingControl = journal.bindClaudeConnectionJournalControls(
       input.events,
@@ -229,7 +230,6 @@ export async function acquireClaudeSession({
       deps.now ? { now: deps.now } : {},
       attempt.delivery
     )
-    acquisitions.assertCurrent(sessionId, attempt)
     await connection.spawned
     if (connection.pid === undefined) {
       await initProof.promise

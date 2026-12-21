@@ -1,3 +1,4 @@
+import { claudeProjectLaunch } from './claude-project-account-proof'
 import { claudeBotSessionOptions } from './claude-bot-session-options'
 import { withSessionMcpToolsEnv } from '../../../mcp-servers/session-mcp-tools'
 import {
@@ -123,6 +124,7 @@ export function claudeStructuredLaunchPart(
     const keptAccountHome = keptClaudeAgentAccountHome(record)
     const accountHome = keptAccountHome ?? requireLegacyAgentSessionAccountHome(record.accountHome)
     const router = getClaudeProfileRouter()
+    const project = await claudeProjectLaunch(record, keptAccountHome?.path)
     const active = activeProviderContext(record)
     const head = active.head?.handle ?? null
     if (
@@ -161,12 +163,14 @@ export function claudeStructuredLaunchPart(
       command: sources.command,
       prefixArgs: sources.prefixArgs,
       cwd,
-      env: await withClaudeLaunchAccountPin(
-        router,
-        probeEnv,
-        accountHome.path,
-        followDesktopSelection
-      )
+      env: project.recipe
+        ? project.pin(probeEnv)
+        : await withClaudeLaunchAccountPin(
+            router,
+            probeEnv,
+            accountHome.path,
+            followDesktopSelection
+          )
     }
     const launchFlags = resolveClaudeLaunchFlags(
       { ...deps, prepareVisuals: basis.visuals },
@@ -220,7 +224,7 @@ export function claudeStructuredLaunchPart(
     const {
       command,
       prefixArgs,
-      env: baseEnv
+      env: resolvedEnv
     } = await resolveClaudeStructuredInvocation(
       envDeps,
       (base) =>
@@ -237,12 +241,10 @@ export function claudeStructuredLaunchPart(
       sources,
       { runtimeOnPath: false }
     )
-    const accountRecipe = await prepareClaudeLaunchAccount(
-      router,
-      baseEnv,
-      accountHome.path,
-      followDesktopSelection
-    )
+    const baseEnv = await project.prepare(resolvedEnv)
+    const accountRecipe =
+      project.recipe ??
+      (await prepareClaudeLaunchAccount(router, baseEnv, accountHome.path, followDesktopSelection))
     const launchHome = accountRecipe.home
     // Read the config of the account directory the spawn pins, as session acquisition does.
     const launchEnv = { ...baseEnv, ...claudeConfigDirEnvPatch(launchHome, { env: baseEnv }) }
@@ -275,6 +277,7 @@ export function claudeStructuredLaunchPart(
         prefixArgs,
         account: accountRecipe.route === 'managed' ? 'managed' : 'system',
         accountRecipe,
+        checkProjectAccount: project.check,
         options: {
           ...CLAUDE_STRUCTURED_BASE_OPTIONS,
           ...permission,
@@ -312,7 +315,10 @@ export function claudeStructuredLaunchPart(
           : {})
       },
       env: withSessionMcpToolsEnv(baseEnv, delivered),
-      inheritedEnvToDelete: refused.envToDelete,
+      inheritedEnvToDelete:
+        project.recipe?.route === 'system'
+          ? [...refused.envToDelete, 'CLAUDE_CONFIG_DIR']
+          : refused.envToDelete,
       // The agent runtime follows Orca's CLI directory on PATH so another orca cannot shadow it.
       cliRuntimeCommand: command
     }

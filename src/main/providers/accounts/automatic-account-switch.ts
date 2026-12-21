@@ -43,6 +43,7 @@ import {
 import {
   createManagedRollbackRecorder,
   filterManagedSwitchCuts,
+  unboundClaudeCuts,
   markManagedOnwardSignedOut,
   onwardSwitchMeta
 } from './automatic-switch-onward-cuts'
@@ -114,6 +115,7 @@ export async function switchAccountAfterLimit(
     provider === 'claude'
       ? (p: string) => timed(hasClaudeNonSubscriptionSettingsEnv(p)).then((r) => !r.ok || r.value)
       : undefined
+  cuts = provider === 'claude' ? await unboundClaudeCuts(cuts) : cuts
   settings = await recordManagedSourceCooldowns(provider, cuts, after, now, accounts, isCurrent, {
     ...deps,
     skipHome

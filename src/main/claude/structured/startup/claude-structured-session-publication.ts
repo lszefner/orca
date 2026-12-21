@@ -31,7 +31,7 @@ import { isClaudeNoLoginStartFailure } from './claude-structured-init-proof'
 import { claudeLaunchExternalAuth, claudeUsesExternalAuth } from './claude-external-auth'
 
 export function claudeSessionInitialization(input: {
-  launch: ClaudeStructuredLaunch
+  launch: ClaudeStructuredLaunch & Pick<ClaudeAcquisitionLaunch, 'projectProof'>
   proof: ClaudeSession['initialization']['proof']
   contextActivity: number
   onLateRefusal: ClaudeSession['initialization']['onLateRefusal']
@@ -84,6 +84,7 @@ export function claudeSessionInitialization(input: {
     launchSendsCustomAuthHeader,
     launchExternalAuth,
     ...(launch.accountRecipe ? { accountRecipe: launch.accountRecipe } : {}),
+    verifyProjectAccount: launch.projectProof?.verify ?? launch.checkProjectAccount,
     resumesTranscript: launch.resumesTranscript,
     claudeConfigDir: launch.claudeConfigDir,
     cwd: launch.cwd,
@@ -150,7 +151,10 @@ export function createClaudeSessionPublication(input: {
         ? {
             kind: 'kept',
             ...(input.launch.accountRecipe
-              ? { accountAcquisitionGeneration: acquisitionGeneration }
+              ? {
+                  accountAcquisitionGeneration: acquisitionGeneration,
+                  verifiedProjectIdentity: input.launch.accountRecipe.projectIdentity
+                }
               : {})
           }
         : {

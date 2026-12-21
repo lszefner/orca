@@ -1,3 +1,5 @@
+import { getClaudeProjectAccounts } from '../../../claude-accounts/profiles/routing/claude-profile-installed-router'
+import { CLAUDE_STRUCTURED_AGENT } from '../../../claude/structured/claude-structured-agent-definition'
 import type { StructuredAgentId } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
 import { structuredAgentRuntimeMetadata } from '../../agent-session/installation/structured-agent-runtime-metadata'
 import { getProfileUserDataPath } from '../../../orca-profiles/profile-storage-paths'
@@ -6,6 +8,7 @@ import { structuredAgentConfiguredArgs } from '../../../native-chat/agent-launch
 import { structuredChatWorkspaceTrustDecision } from '../../../agent-launch/trust/agent-workspace-trust-spawn'
 import { OrcaRuntimeWithStructuredSessionCliWriterHost } from './structured-session-cli-writer-host'
 import {
+  agentSessionAccountHome,
   isLegacyAgentSessionAccountHome,
   type AgentSessionAccountHome
 } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
@@ -46,8 +49,13 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     if (!registration) {
       return null
     }
-    return async ({ launchEnv, location }, permissionMode?: string) =>
-      registration.resolveAccountHome(
+    return async ({ launchEnv, location }, permissionMode?: string, prior?: AgentSessionRecord) => {
+      const project =
+        agent === 'claude' && (await getClaudeProjectAccounts()?.recipe(location ?? null, prior))
+      if (project) {
+        return agentSessionAccountHome(CLAUDE_STRUCTURED_AGENT, project.home)
+      }
+      return registration.resolveAccountHome(
         {
           launchEnv,
           location: location ?? null,
@@ -76,6 +84,7 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
           hostSettings: () => this.requireStore().getSettings()
         }
       )
+    }
   }
 
   /** The account home a start of this chat would launch under now, read without side effects; null
@@ -99,7 +108,7 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
       beforeFirstTurn ? 'catalog' : purpose
     )
     const launchEnv = this.structuredAgentLaunchEnv(provider, this.requireStore().getSettings())
-    return (await read?.({ launchEnv, location })) ?? null
+    return (await read?.({ launchEnv, location }, undefined, record)) ?? null
   }
 
   /** This desktop selects the real System Default for Codex now: no managed account, and the
@@ -142,7 +151,7 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
         ? normalizeCodexRuntimeSelection(this.requireStore().getSettings()).host
         : undefined
     const launchEnv = this.structuredAgentLaunchEnv(provider, this.requireStore().getSettings())
-    const home = (await prepare?.({ launchEnv, location })) ?? null
+    const home = (await prepare?.({ launchEnv, location }, undefined, record)) ?? null
     if (
       !home ||
       provider !== 'codex' ||

@@ -5,6 +5,7 @@ import type { AgentJournalMessageItem } from '../../../../shared/agent-session/j
 import type { NativeChatBlock } from '../../../../shared/native-chat/native-chat-types'
 import {
   agentSessionFailureFact,
+  providerDiagnostic,
   type AgentSessionAttachmentProblem,
   type SubmissionRejectionFact
 } from '../../../../shared/agent-session/failures/agent-session-failure'
@@ -191,6 +192,33 @@ export async function claudeDispatchMessageContent(
 function claudeDispatchPrompt(content: readonly unknown[]): string | null {
   const last = claudeRecord(content.at(-1))
   return last?.type === 'text' && typeof last.text === 'string' ? last.text : null
+}
+
+export function prepareDispatch(
+  {
+    verifyProjectAccount: verify
+  }: { verifyProjectAccount?: (prompt: string | null) => Promise<void> },
+  content: readonly unknown[],
+  before?: () => Promise<{ steers: boolean }>
+) {
+  if (!verify) {
+    return before
+  }
+  return async () => {
+    const result = await before?.()
+    try {
+      await verify(claudeDispatchPrompt(content))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Claude account verification failed.'
+      throw new ClaudeDispatchContentError(
+        message,
+        agentSessionFailureFact('providerRejected', {
+          detail: providerDiagnostic(message, 'person')
+        })
+      )
+    }
+    return result ?? { steers: false }
+  }
 }
 
 /** Match Claude exactly: leading whitespace prevents slash-command expansion. */

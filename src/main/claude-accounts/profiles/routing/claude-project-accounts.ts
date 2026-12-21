@@ -1,0 +1,277 @@
+import { getClaudeProjectAccounts } from './claude-profile-installed-router'
+import { createHash } from 'node:crypto'
+import { readFile, realpath, stat } from 'node:fs/promises'
+import { isAbsolute, join } from 'node:path'
+import { z } from 'zod'
+import type { ClaudeManagedAccount } from '../../../../shared/agent-accounts/managed-account-types'
+import {
+  acquiredAgentSessionAccount,
+  type ClaudeAccountRecipe
+} from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
+import type {
+  AgentSessionExecutionLocation,
+  AgentSessionRecord
+} from '../../../../shared/agent-session/lifecycle/agent-session-record'
+import { isRepoOnCatalogHost } from '../../../../shared/execution-host/execution-host'
+import { isPathInsideOrEqual } from '../../../../shared/file-access/cross-platform-path'
+import { resolveQualifiedFolderWorkspaceResult } from '../../../../shared/folder-workspaces/folder-workspace-execution-host'
+import { lazyZodSchema } from '../../../../shared/schema/lazy-zod-schema'
+import { isFloatingWorkspaceId } from '../../../../shared/workspace/identity/floating-workspace-worktree'
+import { physicalWorkspaceOf } from '../../../../shared/workspace/identity/person-workspace-key'
+import { parseWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
+import { splitWorktreeIdForFilesystem } from '../../../../shared/worktree/id'
+import type { Store } from '../../../persistence/loading-store/store'
+import { resolveClaudeDefaultHome } from '../claude-profile-paths'
+import type { ClaudeProfileRouter } from './claude-profile-router'
+
+export type ClaudeProjectAccountStore = Pick<
+  Store,
+  'getSettings' | 'getRepos' | 'getFolderWorkspaces' | 'getProjectGroups'
+>
+
+const role = lazyZodSchema(() =>
+  z.strictObject({
+    source: z.enum(['system', 'managed']),
+    email: z.string().trim().min(1),
+    orgId: z.string().trim().min(1)
+  })
+)
+const policy = lazyZodSchema(() =>
+  z.strictObject({ root: z.string().refine(isAbsolute), work: role, personal: role })
+)
+
+export function claudeProjectIdentity(email?: string | null, orgId?: string | null): string {
+  return createHash('sha256')
+    .update(JSON.stringify([email?.trim().toLowerCase(), orgId?.trim().toLowerCase()]))
+    .digest('hex')
+}
+
+function managedIdentity(account: ClaudeManagedAccount | undefined): string | undefined {
+  if (account && account.managedAuthRuntime !== 'wsl') {
+    return claudeProjectIdentity(account.email, account.organizationUuid)
+  }
+  return undefined
+}
+
+async function sameAccountHome(recorded: string, canonical: string): Promise<boolean> {
+  if (recorded === canonical) {
+    return true
+  }
+  const [left, right] = await Promise.all(
+    [recorded, canonical].map((path) => stat(path, { bigint: true }).catch(() => null))
+  )
+  return Boolean(
+    left?.isDirectory() &&
+    right?.isDirectory() &&
+    left.ino !== 0n &&
+    left.dev === right.dev &&
+    left.ino === right.ino
+  )
+}
+
+export class ClaudeProjectAccounts {
+  private readonly configPath: string
+
+  constructor(
+    dataRoot: string,
+    private readonly store: ClaudeProjectAccountStore,
+    readonly router: ClaudeProfileRouter
+  ) {
+    this.configPath = join(dataRoot, 'claude-project-accounts.json')
+  }
+
+  private async readPolicy(): Promise<z.infer<typeof policy> | null> {
+    const bytes = await readFile(this.configPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') {
+        return null
+      }
+      throw new Error('Orca could not read claude-project-accounts.json.')
+    })
+    if (bytes === null) {
+      return null
+    }
+    try {
+      const config = policy.parse(JSON.parse(bytes))
+      if (
+        claudeProjectIdentity(config.work.email, config.work.orgId) ===
+          claudeProjectIdentity(config.personal.email, config.personal.orgId) ||
+        (config.work.source === 'system' && config.personal.source === 'system')
+      ) {
+        throw new Error('Both routes refer to the same Claude account.')
+      }
+      return config
+    } catch {
+      throw new Error(
+        'Set an absolute root and two distinct Claude subscriptions in claude-project-accounts.json.'
+      )
+    }
+  }
+
+  private projectPath(workspaceId: string): string | null {
+    const physical = physicalWorkspaceOf(workspaceId)
+    const scope = parseWorkspaceKey(physical)
+    if (scope?.type === 'folder') {
+      const folder = resolveQualifiedFolderWorkspaceResult(
+        {
+          folderWorkspaces: this.store.getFolderWorkspaces(),
+          projectGroups: this.store.getProjectGroups(),
+          repos: this.store.getRepos()
+        },
+        scope.folderWorkspaceId,
+        'local'
+      )
+      if (folder.kind === 'selected') {
+        return folder.value.workspace.folderPath
+      }
+    } else {
+      const worktree = scope?.worktreeId ?? physical
+      if (isFloatingWorkspaceId(worktree)) {
+        return null
+      }
+      // A linked worktree can live outside the root that owns the repository.
+      const id = splitWorktreeIdForFilesystem(worktree)?.repoId
+      const matches = this.store
+        .getRepos()
+        .filter((repo) => repo.id === id && isRepoOnCatalogHost(repo))
+      if (matches.length === 1) {
+        return matches[0].path
+      }
+    }
+    throw new Error('Orca could not identify the registered project for this Claude account.')
+  }
+
+  async configured(): Promise<boolean> {
+    return (await this.readPolicy().catch(() => true)) !== null
+  }
+
+  private async managed(
+    projectIdentity: string,
+    previous?: Extract<ClaudeAccountRecipe, { route: 'managed' }>
+  ): Promise<ClaudeAccountRecipe> {
+    const matches = this.router
+      .savedAccounts()
+      .filter((account) => managedIdentity(account) === projectIdentity)
+    if (matches.length !== 1 || (previous && previous.accountId !== matches[0].id)) {
+      throw new Error(
+        'The Claude project account must match one local managed subscription in Accounts settings.'
+      )
+    }
+    const { id: accountId, managedAuthPath } = matches[0]
+    const canonical = this.router.accountHome(accountId)
+    const home = managedAuthPath || canonical
+    if (
+      !(await sameAccountHome(home, canonical)) ||
+      (previous && !(await sameAccountHome(previous.home, canonical)))
+    ) {
+      throw new Error('Orca could not match the recorded Claude account home.')
+    }
+    // Claude keys secure storage by the original path spelling, including symlinks.
+    return { route: 'managed', accountId, home: previous?.home ?? home, projectIdentity }
+  }
+
+  async check(recipe?: ClaudeAccountRecipe): Promise<void> {
+    if (!recipe) {
+      if (await this.configured()) {
+        throw new Error('Restart this Claude chat to verify its project account.')
+      }
+    } else if (recipe.route === 'managed' && recipe.projectIdentity) {
+      await this.managed(recipe.projectIdentity, recipe)
+    } else if (
+      recipe.route !== 'system' ||
+      recipe.configDir !== null ||
+      recipe.home !== resolveClaudeDefaultHome(this.router.userHome)
+    ) {
+      throw new Error('Restore the original Claude sign-in to continue this chat.')
+    }
+  }
+
+  async recipe(
+    location: AgentSessionExecutionLocation | null,
+    prior?: AgentSessionRecord
+  ): Promise<ClaudeAccountRecipe | undefined> {
+    if (location?.executionHostId !== 'local' || location.wslDistro !== null) {
+      return undefined
+    }
+    const previous = prior && acquiredAgentSessionAccount(prior, location.executionHostId)?.recipe
+    if (prior?.acquiredAccount !== undefined && !previous) {
+      throw new Error('Orca could not match this chat’s Claude account receipt.')
+    }
+    if (previous?.projectIdentity) {
+      await this.check(previous)
+      return previous
+    }
+    const config = await this.readPolicy()
+    if (!config) {
+      return undefined
+    }
+    if (prior?.providerHandleChain.length || previous) {
+      const { work, personal } = config
+      if (previous?.route === 'managed') {
+        const identity = managedIdentity(this.router.savedAccount(previous.accountId))
+        if (
+          identity &&
+          [work, personal].some(
+            ({ source, email, orgId }) =>
+              source === 'managed' && claudeProjectIdentity(email, orgId) === identity
+          )
+        ) {
+          return this.managed(identity, previous)
+        }
+      } else if (
+        previous?.route === 'system' &&
+        previous.configDir === null &&
+        previous.home === resolveClaudeDefaultHome(this.router.userHome)
+      ) {
+        const original = [work, personal].find(({ source }) => source === 'system')
+        if (original) {
+          return {
+            ...previous,
+            projectIdentity: claudeProjectIdentity(original.email, original.orgId)
+          }
+        }
+      }
+      throw new Error(
+        'Orca could not match this chat’s previous Claude account to a configured subscription.'
+      )
+    }
+    const project = this.projectPath(location.workspaceId)
+    const [root, path] = await Promise.all([
+      realpath(config.root),
+      project ? realpath(project) : null
+    ]).catch(() => {
+      throw new Error(
+        'Orca could not open the registered project or configured Claude account root.'
+      )
+    })
+    if (!(await stat(root).catch(() => null))?.isDirectory()) {
+      throw new Error('Choose a directory as the Claude project account root.')
+    }
+    const choice = path && isPathInsideOrEqual(root, path) ? config.work : config.personal
+    const projectIdentity = claudeProjectIdentity(choice.email, choice.orgId)
+    if (choice.source === 'system') {
+      return {
+        route: 'system',
+        home: resolveClaudeDefaultHome(this.router.userHome),
+        configDir: null,
+        projectIdentity
+      }
+    }
+    return this.managed(projectIdentity)
+  }
+}
+
+export async function protectsClaudeProject(record: AgentSessionRecord): Promise<boolean> {
+  if (
+    record.provider !== 'claude' ||
+    record.location.executionHostId !== 'local' ||
+    record.location.wslDistro !== null
+  ) {
+    return false
+  }
+  const receipt = acquiredAgentSessionAccount(record, 'local')
+  return Boolean(
+    receipt?.recipe.projectIdentity ||
+    (record.acquiredAccount !== undefined && !receipt) ||
+    (await getClaudeProjectAccounts()?.configured())
+  )
+}
