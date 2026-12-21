@@ -1,3 +1,4 @@
+import { dropOnProjectPane } from './project-pane-drop'
 import { dropWorkspacesOutsideWindow } from './sidebar-window-drop'
 import { getWorktreeReorderDropPoint } from './worktree-lineage-drag-drop'
 import {
@@ -54,8 +55,9 @@ export function commitWorktreePointerDrop(args: PointerDropCommitArgs): void {
   const { event, drag, ctx } = args
   if (
     dropWorkspacesOutsideWindow(event, drag.pickedCopies) ||
-    drag.windowOnly ||
-    !ctx.refreshWorktreeDragSession()
+    (!drag.windowOnly && !ctx.refreshWorktreeDragSession()) ||
+    dropOnProjectPane(event, drag) ||
+    drag.windowOnly
   ) {
     ctx.clearWorktreeDrag()
     return
