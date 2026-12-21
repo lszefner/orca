@@ -1,6 +1,10 @@
 import { resolveQualifiedWorktreeExecutionOwner } from '@/lib/workspace/ownership/qualified-worktree-execution-owner'
 import { worktreeOwnerIdentity } from '@/lib/workspace/ownership/workspace-catalog-owner-index'
 import { useAppStore } from '@/store'
+import {
+  resolveQualifiedIndexedFolderWorkspace,
+  selectFolderWorkspaceCopies
+} from '@/store/folder-workspaces/folder-workspace-record-index'
 import { selectWorktreesByRepo } from '@/store/workspaces/catalog/workspace-record-fields'
 import { parseWorkspaceKey } from '../../../../../../shared/workspace/identity/workspace-scope'
 import { resolveDropZone } from '@/components/tab-group/drag/tab-drop-zone'
@@ -16,10 +20,20 @@ const SURFACE = '[data-workspace-surface-id]:not([inert], [aria-hidden="true"])'
 export function projectPaneDragOwner(
   copy: DraggedWorktreeCopies[number]
 ): WorktreePointerDrag['projectPaneOwner'] {
-  if (parseWorkspaceKey(copy.id)?.type === 'folder') {
-    return { hostId: copy.hostId }
-  }
   const state = useAppStore.getState()
+  const scope = parseWorkspaceKey(copy.id)
+  if (scope?.type === 'folder') {
+    // The sidebar copy defaults unstamped folders to local, losing inherited hosts.
+    const { folderWorkspaceId } = scope
+    if (selectFolderWorkspaceCopies(state, folderWorkspaceId).length !== 1) {
+      return undefined
+    }
+    const folder = resolveQualifiedIndexedFolderWorkspace(state, folderWorkspaceId)
+    if (folder.kind !== 'selected' || folder.value.workspace.isArchived) {
+      return undefined
+    }
+    return { hostId: folder.value.hostId, identity: folder.value.connectionId ?? undefined }
+  }
   const owner = resolveQualifiedWorktreeExecutionOwner(
     selectWorktreesByRepo(state),
     state.repos,
