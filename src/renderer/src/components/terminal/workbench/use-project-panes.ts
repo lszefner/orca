@@ -49,7 +49,7 @@ import {
   saveProjectPanes,
   selectProjectPane
 } from './project-pane-layout'
-import { disambiguateProjectPaneLabels } from './project-pane-labels'
+import { disambiguateProjectPaneLabels, getPaneGroupName } from './project-pane-labels'
 import { PROJECT_PANE_DROP, type ProjectPaneDrop, type ProjectPaneOwner } from './project-panes'
 import type { TerminalWorkspaceStoreController } from './use-terminal-workspace-store-bindings'
 
@@ -90,13 +90,13 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
         !repo || Boolean(repo.hiddenAt) || row.isArchived || isWorktreeRetiredByRemoval(row)
       )
     }
-    const groupsById = new Map(groups.map((group) => [group.id, group]))
+    const groupsById = Map.groupBy(groups, (group) => group.id)
     const foldersByKey = new Map<string, (typeof folderWorkspaces)[number]>()
     for (const row of folderWorkspaces) {
-      const group = groupsById.get(row.projectGroupId)
       const id = folderWorkspaceKey(row.id)
-      locations.set(id, { path: row.folderPath, group: group?.name })
       const owner = { id, hostId: getFolderWorkspaceHostId(row, groups), label: row.name }
+      const group = getPaneGroupName(row, groupsById.get(row.projectGroupId), owner.hostId)
+      locations.set(id, { path: row.folderPath, group })
       foldersByKey.set(getWorktreeHostIdentity(owner), row)
       add(owner, row.isArchived)
     }
