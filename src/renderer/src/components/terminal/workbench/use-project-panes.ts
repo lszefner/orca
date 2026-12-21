@@ -1,3 +1,4 @@
+import { selectFolderWorkspaceOnHost } from '@/store/folder-workspaces/folder-workspace-record-index'
 import { findIndexedRepoOwnerForHost } from '@/lib/workspace/ownership/repo-owner-index'
 import { activateProjectPane as activate, gitPaneOwner } from './project-pane-activation'
 import { useRetainProjectWorktree } from './use-retain-project-worktree'
@@ -93,6 +94,7 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
     const groupsById = Map.groupBy(groups, (group) => group.id)
     const foldersByKey = new Map<string, (typeof folderWorkspaces)[number]>()
     const catalog = { projectGroups: groups, restoredRuntimeHostIdByWorkspaceSessionKey: restored }
+    const folderCatalog = { projectGroups: groups, repos, folderWorkspaces }
     for (const row of folderWorkspaces) {
       const id = folderWorkspaceKey(row.id)
       // Resolve each twin independently, without a temporary preference from the active pane.
@@ -107,7 +109,13 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
         : undefined
       locations.set(id, { path: row.folderPath, group })
       foldersByKey.set(hostId ? getWorktreeHostIdentity(owner) : id, row)
-      add(owner, row.isArchived || !resolved || resolved !== hostId)
+      add(
+        owner,
+        row.isArchived ||
+          !hostId ||
+          resolved !== hostId ||
+          selectFolderWorkspaceOnHost(folderCatalog, row.id, hostId) !== row
+      )
     }
     const owners = Array.from(byId.values())
     disambiguateProjectPaneLabels(owners, locations)
