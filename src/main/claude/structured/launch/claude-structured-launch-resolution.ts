@@ -1,4 +1,4 @@
-import { claudeProjectLaunch } from './claude-project-account-proof'
+import { claudeProjectLaunch } from './claude-project-launch'
 import { claudeBotSessionOptions } from './claude-bot-session-options'
 import { withSessionMcpToolsEnv } from '../../../mcp-servers/session-mcp-tools'
 import {
@@ -277,7 +277,7 @@ export function claudeStructuredLaunchPart(
         prefixArgs,
         account: accountRecipe.route === 'managed' ? 'managed' : 'system',
         accountRecipe,
-        checkProjectAccount: project.check,
+        ...project.checks,
         options: {
           ...CLAUDE_STRUCTURED_BASE_OPTIONS,
           ...permission,

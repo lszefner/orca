@@ -1,4 +1,4 @@
-import { prepareClaudeProjectDispatch } from '../launch/claude-project-account-proof'
+import * as project from '../launch/claude-project-account-proof'
 import * as dispatchInput from '../../../native-chat/agent-session-wire/providers/structured-agent-session-dispatch-input'
 import { withClaudeMcpAppContext } from '../mcp-apps/claude-mcp-apps'
 import { peekMcpAppModelContext } from '../../../native-chat/mcp-apps/mcp-app-model-context'
@@ -197,7 +197,7 @@ export async function dispatchClaudeTurn(
     const active = turn?.openTurnHasInputWork ? turn.currentTurnId : null
     dispatchInput.assertLiveInputTurn(input.liveTurnId, active)
   }
-  const beforeDispatch = prepareClaudeProjectDispatch(session, content, prepare)
+  const beforeDispatch = project.prepareClaudeProjectDispatch(session, content, prepare)
   const pending = { replay: beforeDispatch ? undefined : arm() }
   const authorize = beforeDispatch
     ? async () => {
@@ -209,6 +209,7 @@ export async function dispatchClaudeTurn(
             throw claudeUnwrittenUserMessageError(new Error(DISPATCH_REJECTED_QUEUE_FULL))
           }
           checkTarget()
+          project.assertClaudeProjectAuth(session)
           pending.replay = arm()
           if (steers) {
             // `now` ends the running step at once; its open turn carries on with this message. It
@@ -221,6 +222,7 @@ export async function dispatchClaudeTurn(
             pending.replay.waiter.steers = true
           }
         })
+        project.assertClaudeProjectAuth(session)
       }
     : undefined
   try {
@@ -274,7 +276,7 @@ export async function dispatchClaudeTurn(
         }
       }
     }
-    if (claudeUserMessageWasProvablyUnwritten(error)) {
+    if (error instanceof project.Rejection || claudeUserMessageWasProvablyUnwritten(error)) {
       forgetWaiter(session, waiter)
       forgetRetiredWaiter(session, waiter)
       waiter.resolve(null)

@@ -1,3 +1,4 @@
+import type { ClaudeProjectVerifier } from './launch/claude-project-account-proof'
 import type { ClaudeStatusLineRateLimits } from '../../../shared/agent-usage/rate-limits/claude-statusline-rate-limits'
 import type { StructuredAgentSessionChildWorkProducer } from '../../native-chat/agent-session-wire/observations/structured-agent-session-subagent-rows'
 import type { ClaudeStartupOutcome } from './startup/claude-structured-startup-outcome'
@@ -228,7 +229,7 @@ export type ClaudeSession = {
     /** Launch-time non-secret external-auth flags; settings env overrides once read. */
     launchExternalAuth: ClaudeLaunchExternalAuth
     accountRecipe?: ClaudeStructuredLaunch['accountRecipe']
-    verifyProjectAccount?: (prompt: string | null) => Promise<void>
+    verifyProjectAccount?: ClaudeProjectVerifier
     resumesTranscript: boolean
     /** The account home the child writes its transcript in, pinned at launch. */
     claudeConfigDir: string

@@ -6,12 +6,6 @@ import {
   ClaudeDispatchContentError,
   claudeDispatchPrompt
 } from '../dispatch/claude-structured-dispatch-content'
-import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
-import {
-  keptRunningProviderRelayPid,
-  keptProviderRelaySpawnToken
-} from '../../../provider-relay/app-provider-relays'
-import { getClaudeProjectAccounts } from '../../../claude-accounts/profiles/routing/claude-profile-installed-router'
 import { withoutInheritedClaudeConfigDir } from './claude-config-dir-pin'
 import { buildClaudeChildProcessEnv } from '../../child-process/claude-child-process-environment'
 import { readFile, realpath } from 'node:fs/promises'
@@ -21,11 +15,9 @@ import { z } from 'zod'
 import { lazyZodSchema } from '../../../../shared/schema/lazy-zod-schema'
 import { normalizeRuntimePathForLocalPlatform } from '../../../../shared/file-access/cross-platform-path'
 import { CLAUDE_AUTH_ENV_VARS } from '../../../claude-accounts/runtime-auth/environment'
-import {
-  claudeProjectIdentity,
-  protectsClaudeProject
-} from '../../../claude-accounts/profiles/routing/claude-project-accounts'
+import { claudeProjectIdentity } from '../../../claude-accounts/profiles/routing/claude-project-accounts'
 import { claudeManagedSettingsFile } from '../../configuration/claude-managed-settings-file'
+import { keptClaudeAgentRelay } from '../../relay/claude-kept-agent-connection'
 import { claudeUsesExternalAuth } from '../startup/claude-external-auth'
 import type { ClaudeSession } from '../claude-structured-session-state'
 import type { ClaudeInitializeFacts } from '../startup/claude-structured-session-startup'
@@ -127,9 +119,14 @@ async function assertSubscriptionSettings(
   )
 }
 
+export type ClaudeProjectVerifier = (
+  prompt: string | null,
+  connection: ClaudeStreamJsonConnection
+) => Promise<void>
+
 export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): Promise<
   | {
-      verify(prompt: string | null): Promise<void>
+      verify: ClaudeProjectVerifier
       assertInitialization(
         facts: ClaudeInitializeFacts,
         connection: ClaudeStreamJsonConnection
@@ -195,10 +192,10 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
     )
   }
   const expected = await verify()
-  let initialized = false
+  let initialized: { connection: ClaudeStreamJsonConnection; timeoutMs?: number } | undefined
   return {
-    async verify(prompt) {
-      if (!initialized) {
+    async verify(prompt, connection) {
+      if (!initialized || connection !== initialized.connection) {
         throw new Error('Claude has not verified the project account.')
       }
       if (/^\/(?:login|logout|resume)(?:\s|$)/i.test(prompt ?? '')) {
@@ -209,8 +206,15 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
       if ((await verify()) !== expected) {
         throw new Error('The Claude account changed. Restore the original sign-in for this chat.')
       }
+      await assertEffectiveSettings(connection, initialized.timeoutMs)
     },
     async assertInitialization(facts, connection) {
+      if (
+        keptClaudeAgentRelay(connection) &&
+        (!launch.projectKeptPid || connection.pid !== launch.projectKeptPid)
+      ) {
+        throw new Error('Orca could not verify the retained Claude process.')
+      }
       const account = initialize.safeParse(facts.initialization).data?.account
       if (
         claudeUsesExternalAuth(facts) ||
@@ -219,47 +223,16 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
       ) {
         throw new Error('Claude initialized under a different or unverifiable project account.')
       }
-      const settings = await readClaudeStructuredSessionSettings(connection, facts.requestTimeoutMs)
-      if (claudeUsesExternalAuth({ settings }) || !effectiveSettings.safeParse(settings).success) {
-        throw new Error('Claude could not verify the effective project account settings.')
-      }
-      initialized = true
+      await assertEffectiveSettings(connection, facts.requestTimeoutMs)
+      initialized = { connection, timeoutMs: facts.requestTimeoutMs }
     }
   }
 }
 
-export async function claudeProjectLaunch(record: AgentSessionRecord, keptHome?: string) {
-  const projects = getClaudeProjectAccounts()
-  if (!projects && (await protectsClaudeProject(record))) {
-    throw new Error('Claude project account routing is unavailable.')
-  }
-  const recipe = await projects?.recipe(record.location, record)
-  if (
-    recipe &&
-    keptRunningProviderRelayPid(record.sessionId) !== null &&
-    (keptHome !== recipe.home || !keptProviderRelaySpawnToken(record.sessionId))
-  ) {
-    throw new Error('Orca could not verify the retained Claude account.')
-  }
-  return {
-    recipe,
-    check:
-      projects && record.location.executionHostId === 'local' && record.location.wslDistro === null
-        ? () => projects.check(recipe)
-        : undefined,
-    async prepare(env: Record<string, string>) {
-      if (recipe?.route === 'managed') {
-        await projects?.router.prepareAccount(recipe.accountId)
-      }
-      return this.pin(env)
-    },
-    pin(env: Record<string, string>) {
-      if (!recipe) {
-        return env
-      }
-      const clean = withoutInheritedClaudeConfigDir(env)
-      return recipe.route === 'managed' ? { ...clean, CLAUDE_CONFIG_DIR: recipe.home } : clean
-    }
+async function assertEffectiveSettings(connection: ClaudeStreamJsonConnection, timeoutMs?: number) {
+  const settings = await readClaudeStructuredSessionSettings(connection, timeoutMs)
+  if (claudeUsesExternalAuth({ settings }) || !effectiveSettings.safeParse(settings).success) {
+    throw new Error('Claude could not verify the effective project account settings.')
   }
 }
 
@@ -268,26 +241,44 @@ export function prepareClaudeProjectDispatch(
   content: readonly unknown[],
   before?: () => Promise<{ steers: boolean }>
 ) {
-  const { verifyProjectAccount: verify, accountRecipe } = session.initialization
-  if (!verify) {
+  const { verifyProjectAccount: verify } = session.initialization
+  if (!verify && !session.initialization.accountRecipe?.projectIdentity) {
     return before
   }
   return async () => {
+    assertClaudeProjectAuth(session)
     const result = await before?.()
     try {
-      await verify(claudeDispatchPrompt(content))
-      if (accountRecipe?.projectIdentity && session.usesExternalAuth) {
-        throw new Error('Claude reported external authentication for this project account.')
+      if (!verify) {
+        throw new Error('Claude has not verified the project account.')
       }
+      await verify(claudeDispatchPrompt(content), session.connection)
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Claude account verification failed.'
-      throw new ClaudeDispatchContentError(
-        message,
-        agentSessionFailureFact('providerRejected', {
-          detail: providerDiagnostic(message, 'person')
-        })
-      )
+      throw new Rejection(message)
     }
     return result ?? { steers: false }
+  }
+}
+
+export function assertClaudeProjectAuth(session: ClaudeSession): void {
+  if (
+    session.initialization.accountRecipe?.projectIdentity &&
+    (session.translator?.usesExternalAuth?.() ?? session.usesExternalAuth) !== false
+  ) {
+    throw new Rejection(
+      'Claude could not verify subscription authentication for this project account.'
+    )
+  }
+}
+
+export class Rejection extends ClaudeDispatchContentError {
+  constructor(message: string) {
+    super(
+      message,
+      agentSessionFailureFact('providerRejected', {
+        detail: providerDiagnostic(message, 'person')
+      })
+    )
   }
 }

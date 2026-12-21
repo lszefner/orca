@@ -1,3 +1,15 @@
+import { claudeProjectLaunch } from '../../../claude/structured/launch/claude-project-launch'
+import { keptClaudeAgentAccountHome } from '../../../claude/relay/claude-kept-agent-account'
+import { readProcessStartTimeMs } from '../../../runtime/agent-session/ownership/agent-session-process-identity-probe'
+import {
+  fakeProviderRelayChannel,
+  EMPTY_RELAY_ATTACH
+} from '../../../provider-relay/fake-provider-relay-channel.test-fixture'
+import {
+  rememberKeptProviderRelay,
+  forgetKeptProviderRelay
+} from '../../../provider-relay/provider-relay-launch-inventory'
+import { installClaudeProfileRouter } from './claude-profile-installed-router'
 import { resolveObservedClaudeFolderSummary } from '../../selection/observed-claude-managed-login'
 import { applyAgentSessionOwnerProof } from '../../../runtime/agent-session/ownership/agent-session-owner-proof'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
@@ -190,3 +202,78 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
     await rm(temp, { recursive: true, force: true })
   }
 })
+
+it.runIf(process.platform === 'darwin')(
+  'requires the retained Claude process start on a tokenless Mac relay',
+  async () => {
+    const temp = await mkdtemp(join(tmpdir(), 'orca-project-relay-'))
+    const settings = getDefaultSettings(temp)
+    const router = new ClaudeProfileRouter({
+      dataRoot: temp,
+      userHome: temp,
+      getSettings: () => settings,
+      env: {}
+    })
+    const routes = new ClaudeProjectAccounts(
+      temp,
+      {
+        getRepos: () => [],
+        getSettings: () => settings,
+        getFolderWorkspaces: () => [],
+        getProjectGroups: () => []
+      },
+      router
+    )
+    const record = agentSessionRecordFixture()
+    const recipe = {
+      route: 'system' as const,
+      home: join(temp, '.claude'),
+      configDir: null,
+      projectIdentity: 'a'.repeat(64)
+    }
+    const saved = withAcquiredAgentSessionAccount(record, { generation: 'first', recipe })
+    const relay = {
+      channel: fakeProviderRelayChannel({ attach: async () => EMPTY_RELAY_ATTACH }).channel,
+      daemonInstance: 'instance',
+      info: {
+        relayId: 'one',
+        chatKey: record.sessionId,
+        agent: 'claude-code',
+        pid: process.pid,
+        spawnedAtMs: 1,
+        attached: false,
+        exit: null,
+        nextSeq: 1,
+        ackedSeq: 0,
+        pendingCount: 0
+      }
+    }
+    const resume = (processStartTimeMs: number | null) =>
+      claudeProjectLaunch(
+        {
+          ...saved,
+          lastRunPlacement: {
+            kind: 'relayed',
+            fence: record.lease.runtimeFence,
+            relayId: relay.info.relayId,
+            daemon: { instance: relay.daemonInstance, pid: 1, startedAtMs: 1 },
+            agent: { ...record.lease.ownerProcess!, pid: process.pid, processStartTimeMs }
+          }
+        },
+        keptClaudeAgentAccountHome(saved)?.path
+      )
+    installClaudeProfileRouter(router, routes)
+    rememberKeptProviderRelay(record.sessionId, relay)
+    try {
+      const start = await readProcessStartTimeMs(process.pid)
+      expect(start).toBeGreaterThan(0)
+      await expect(resume(start)).resolves.toMatchObject({ recipe })
+      await expect(resume(start! - 10000)).rejects.toThrow('retained Claude')
+      await expect(resume(null)).rejects.toThrow('retained Claude')
+    } finally {
+      forgetKeptProviderRelay(record.sessionId, relay)
+      installClaudeProfileRouter(undefined)
+      await rm(temp, { recursive: true, force: true })
+    }
+  }
+)
