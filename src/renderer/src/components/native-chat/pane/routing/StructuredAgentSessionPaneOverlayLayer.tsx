@@ -1,4 +1,13 @@
-import { Activity, memo, Suspense, useCallback, useId, useLayoutEffect, useMemo } from 'react'
+import {
+  Activity,
+  memo,
+  Suspense,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useMemo
+} from 'react'
 import { useShallow } from '@/store/shallow'
 import { lazyWithRetry as lazy } from '@/app-shell/startup/lazy-with-retry'
 import type { Tab, TabGroup } from '../../../../../../shared/workspace-layout/tab-groups/tab-types'
@@ -10,6 +19,7 @@ import {
 } from '@/runtime/native-chat/session-ownership/structured-agent-session-owner'
 import { ActivityPortalContainer } from '@/components/ui/activity-portal-container'
 import { takePendingChatPaneFlash } from '@/components/terminal-pane/input/focus/focused-pane-rim-flash'
+import { ProjectPaneFocusContext } from '@/components/terminal/workbench/project-panes'
 import { RetainedPaneHost } from '../../../tab-group/retained-pane/RetainedPaneHost'
 import { PaneCard } from '../../../tab-group/panel/PaneCard'
 import { NativeChatComposerEditorOwner } from '../../composer/editor/native-chat-composer-editor-owner'
@@ -201,6 +211,9 @@ const StructuredAgentSessionPaneOverlayLayer = memo(
     )
     const isActive = (tab: Tab) =>
       Boolean(isWorktreeActive && groupActiveTabById.get(tab.groupId) === tab.id)
+    const projectFocused = useContext(ProjectPaneFocusContext)?.focused ?? true
+    const isFocusedGroup = (tab: Tab) =>
+      projectFocused && isActive(tab) && tab.groupId === activeGroupId
     const layerId = useId()
     // Keyed by the ids, so a tab's title or status change doesn't resubscribe every owned tab.
     const ownedKey = [...structuredTabs, ...roomTabs].map((tab) => tab.id).join('\n')
@@ -232,13 +245,9 @@ const StructuredAgentSessionPaneOverlayLayer = memo(
             key={tab.id}
             tab={tab}
             groupId={tab.groupId}
-            isActive={Boolean(isWorktreeActive && groupActiveTabById.get(tab.groupId) === tab.id)}
+            isActive={isActive(tab)}
             preparingHandoff={preparingHandoff && groupActiveTabById.get(tab.groupId) === tab.id}
-            isFocusedGroup={Boolean(
-              isWorktreeActive &&
-              groupActiveTabById.get(tab.groupId) === tab.id &&
-              tab.groupId === activeGroupId
-            )}
+            isFocusedGroup={isFocusedGroup(tab)}
             hasSplitGroups={groups.length > 1}
             onFocusOwningGroup={focusOwningGroup}
           />
@@ -248,7 +257,7 @@ const StructuredAgentSessionPaneOverlayLayer = memo(
             key={tab.id}
             tab={tab}
             isActive={isActive(tab)}
-            isFocusedGroup={isActive(tab) && tab.groupId === activeGroupId}
+            isFocusedGroup={isFocusedGroup(tab)}
             hasSplitGroups={groups.length > 1}
             onFocusOwningGroup={focusOwningGroup}
           />

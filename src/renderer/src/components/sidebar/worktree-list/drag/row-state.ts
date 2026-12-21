@@ -54,6 +54,7 @@ export type WorktreePointerDrag = DragPointerSession & {
   preview: HTMLElement | null
   previewOffsetX: number
   previewOffsetY: number
+  canDropOnProjectPane?: boolean
   workspaceBoardDragPreviewRequested: boolean
   frameId: number | null
   reorderIntent: { dropIndex: number; pointerY: number; startedAt: number } | null
