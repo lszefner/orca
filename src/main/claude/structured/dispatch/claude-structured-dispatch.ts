@@ -1,4 +1,4 @@
-import { authorizeClaudeDispatch } from '../launch/claude-project-account-proof'
+import { prepareClaudeDispatch } from '../launch/claude-project-account-proof'
 import * as dispatchInput from '../../../native-chat/agent-session-wire/providers/structured-agent-session-dispatch-input'
 import { withClaudeMcpAppContext } from '../mcp-apps/claude-mcp-apps'
 import { peekMcpAppModelContext } from '../../../native-chat/mcp-apps/mcp-app-model-context'
@@ -18,7 +18,7 @@ import type { ClaudeDispatchWaiter } from '../claude-structured-dispatch-state'
 import type { ClaudeSession } from '../claude-structured-session-state'
 import type { ClaudeLateDispatchSettlement } from '../turns/claude-replay-turn-resolution'
 import {
-  claudeWriteFailureRejection,
+  ClaudeDispatchContentError,
   claudeDispatchContentKey,
   claudeDispatchContentRejection,
   claudeDispatchInvokesSlashCommand,
@@ -36,6 +36,7 @@ import {
   providerDiagnostic,
   type SubmissionRejectionFact
 } from '../../../../shared/agent-session/failures/agent-session-failure'
+import type { AgentJournalDispatchRejection } from '../../../../shared/agent-session/failures/agent-session-failure-words'
 import {
   claudeUnwrittenUserMessageError,
   claudeUserMessageWasProvablyUnwritten
@@ -124,6 +125,11 @@ export function retireClaudeDispatchWaiters(session: ClaudeSession): void {
   }
 }
 
+function claudeWriteFailureRejection(error: unknown): AgentJournalDispatchRejection {
+  console.warn('[claude-dispatch] message could not be handed to Claude:', error)
+  return claudeDispatchRejection(agentSessionFailureFact('writeFailed'))
+}
+
 export async function dispatchClaudeTurn(
   session: ClaudeSession,
   input: Partial<dispatchInput.StructuredAgentSessionDispatchInput> & {
@@ -132,15 +138,11 @@ export async function dispatchClaudeTurn(
   },
   prepare?: () => Promise<{ steers: boolean }>
 ): Promise<AgentSessionDispatchOutcome> {
+  let clientComposed = false
   let content: unknown[]
   try {
     content = await claudeDispatchMessageContent(input.body)
     rejectClaudeBuiltinReset(content, session.commands)
-  } catch (error) {
-    return { state: 'rejected', ...claudeDispatchContentRejection(error) }
-  }
-  let clientComposed = false
-  try {
     const expanded = await withClaudeMcpSkill(session, content, input.signal)
     content = expanded.content
     clientComposed = expanded.clientComposed
@@ -197,38 +199,34 @@ export async function dispatchClaudeTurn(
     const active = turn?.openTurnHasInputWork ? turn.currentTurnId : null
     dispatchInput.assertLiveInputTurn(input.liveTurnId, active)
   }
-  const pending: { replay?: ReturnType<typeof arm> } = {}
-  const authorize = authorizeClaudeDispatch(
-    session,
-    content,
-    input,
-    prepare,
-    checkTarget,
-    (steers) => {
-      if (session.dispatchWaiters.length >= MAX_ACTIVE_DISPATCH_WAITERS) {
-        throw claudeUnwrittenUserMessageError(new Error(DISPATCH_REJECTED_QUEUE_FULL))
+  const beforeDispatch = prepareClaudeDispatch(session, content, input, prepare, checkTarget)
+  const pending = { replay: beforeDispatch ? undefined : arm() }
+  const authorize = beforeDispatch
+    ? async () => {
+        checkTarget()
+        const { steers, verify, assertCurrent } = await beforeDispatch()
+        const commit = () => {
+          if (session.dispatchWaiters.length >= MAX_ACTIVE_DISPATCH_WAITERS) {
+            throw claudeUnwrittenUserMessageError(new Error(DISPATCH_REJECTED_QUEUE_FULL))
+          }
+          assertCurrent()
+          pending.replay = arm()
+          if (steers) {
+            // `now` ends the running step at once; its open turn carries on with this message. It
+            // would also abort and restart Claude's compaction, so `next` joins the request after
+            // the summary. Read at commit, after admission's wait, so the write sees current state.
+            message.priority =
+              session.compacting && claudeNextJoinsCompactedRequest(session.translator?.cliVersion)
+                ? 'next'
+                : 'now'
+            pending.replay.waiter.steers = true
+          }
+        }
+        await admission.admitStructuredAgentSessionInput(input.admitFreshInput, commit, verify)
       }
-      checkTarget()
-      pending.replay = arm()
-      if (steers) {
-        // `now` ends the running step at once; its open turn carries on with this message. It
-        // would also abort and restart Claude's compaction, so `next` joins the request after
-        // the summary. Read at commit, after admission's wait, so the write sees current state.
-        message.priority =
-          session.compacting && claudeNextJoinsCompactedRequest(session.translator?.cliVersion)
-            ? 'next'
-            : 'now'
-        pending.replay.waiter.steers = true
-      }
-    }
-  )
-  if (!authorize) {
-    pending.replay = arm()
-  }
+    : undefined
   try {
-    await (authorize
-      ? session.connection.send(message, authorize)
-      : session.connection.send(message))
+    await session.connection.send(message, authorize)
   } catch (error) {
     const replay = pending.replay
     if (!replay) {
@@ -239,6 +237,9 @@ export async function dispatchClaudeTurn(
         isAbortSignalReason(input.signal, error)
       ) {
         throw error
+      }
+      if (error instanceof ClaudeDispatchContentError) {
+        return { state: 'rejected', ...claudeDispatchContentRejection(error) }
       }
       // A choice or message that never reached the agent; a CLI control error is reported as is.
       if (claudeAgentCannotTake(session, error)) {

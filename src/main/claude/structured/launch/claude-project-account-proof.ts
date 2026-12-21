@@ -19,7 +19,6 @@ import { claudeProjectIdentity } from '../../../claude-accounts/profiles/routing
 import { claudeManagedSettingsFile } from '../../configuration/claude-managed-settings-file'
 import { keptClaudeAgentRelay } from '../../relay/claude-kept-agent-connection'
 import { claudeUsesExternalAuth } from '../startup/claude-external-auth'
-import { admitStructuredAgentSessionInput } from '../../../native-chat/agent-session-wire/delivery/structured-agent-session-input-admission'
 import type { StructuredAgentSessionDispatchInput } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-dispatch-input'
 import type { ClaudeSession } from '../claude-structured-session-state'
 import type { ClaudeInitializeFacts } from '../startup/claude-structured-session-startup'
@@ -200,6 +199,18 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
       if (!initialized || connection !== initialized.connection) {
         throw new Error('Claude has not verified the project account.')
       }
+      // Refuse new input without closing a retained agent that may still owe work.
+      const kept = keptClaudeAgentRelay(connection)
+      if (
+        kept &&
+        (!kept.rootAuth ||
+          kept.rootAuth.externalApiKey ||
+          kept.rootAuth.sessionId !== launch.providerSessionId)
+      ) {
+        throw new Error(
+          'Orca could not verify the retained Claude sign-in. Finish active work and restart this agent.'
+        )
+      }
       if (/^\/(?:login|logout|resume)(?:\s|$)/i.test(prompt ?? '')) {
         throw new Error(
           'Use Orca’s account settings and chat resume for this project conversation.'
@@ -217,7 +228,6 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
       }
       const account = initialize.safeParse(facts.initialization).data?.account
       if (
-        kept?.externalApiKey ||
         claudeUsesExternalAuth({ init: facts.init }) ||
         claudeUsesExternalAuth(facts) ||
         !account ||
@@ -238,29 +248,32 @@ async function assertEffectiveSettings(connection: ClaudeStreamJsonConnection, t
   }
 }
 
-export function authorizeClaudeDispatch(
+export function prepareClaudeDispatch(
   session: ClaudeSession,
   content: readonly unknown[],
   input: Partial<StructuredAgentSessionDispatchInput>,
   prepare: (() => Promise<{ steers: boolean }>) | undefined,
-  checkTarget: () => void,
-  commit: (steers: boolean) => void
+  checkTarget: () => void
 ) {
   const { verifyProjectAccount: verify, accountRecipe } = session.initialization
   const bound = accountRecipe?.projectIdentity
   if (!prepare && !verify && !bound) {
     return undefined
   }
+  const reject = (message: string) =>
+    new ClaudeDispatchContentError(
+      message,
+      agentSessionFailureFact('providerRejected', { detail: providerDiagnostic(message, 'person') })
+    )
   const assertCurrent = () => {
     input.signal?.throwIfAborted()
     if (!verify || (bound && input.isCurrent?.() === false)) {
-      throw new Rejection('Claude has not verified the project account.')
+      throw reject('Claude has not verified the project account.')
     }
     if (bound && (session.translator?.usesExternalAuth?.() ?? session.usesExternalAuth) !== false) {
-      throw new Rejection(
-        'Claude could not verify subscription authentication for this project account.'
-      )
+      throw reject('Claude could not verify subscription authentication for this project account.')
     }
+    checkTarget()
     return verify
   }
   const validate = async () => {
@@ -269,42 +282,24 @@ export function authorizeClaudeDispatch(
       await check(claudeDispatchPrompt(content), session.connection)
     } catch (error) {
       input.signal?.throwIfAborted()
-      throw new Rejection(
-        error instanceof Error ? error.message : 'Claude account verification failed.'
-      )
+      throw reject(error instanceof Error ? error.message : 'Claude account verification failed.')
     }
   }
   return async () => {
-    checkTarget()
     if (bound && prepare) {
       await validate()
       assertCurrent()
-      checkTarget()
     }
     const steers = (await prepare?.())?.steers ?? false
     input.signal?.throwIfAborted()
-    if (!bound) {
-      if (verify) {
-        await validate()
-        input.signal?.throwIfAborted()
-      }
-      return admitStructuredAgentSessionInput(input.admitFreshInput, () => commit(steers))
+    if (!bound && verify) {
+      await validate()
+      input.signal?.throwIfAborted()
     }
-    // A replay arriving during admission or the final probe cannot belong to this send.
-    await admitStructuredAgentSessionInput(input.admitFreshInput, checkTarget)
-    await validate()
-    assertCurrent()
-    commit(steers)
-  }
-}
-
-class Rejection extends ClaudeDispatchContentError {
-  constructor(message: string) {
-    super(
-      message,
-      agentSessionFailureFact('providerRejected', {
-        detail: providerDiagnostic(message, 'person')
-      })
-    )
+    return {
+      steers,
+      verify: bound ? validate : undefined,
+      assertCurrent: bound ? assertCurrent : checkTarget
+    }
   }
 }

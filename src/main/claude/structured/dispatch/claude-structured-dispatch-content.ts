@@ -193,14 +193,6 @@ export function claudeDispatchPrompt(content: readonly unknown[]): string | null
   return last?.type === 'text' && typeof last.text === 'string' ? last.text : null
 }
 
-export function claudeWriteFailureRejection(error: unknown): AgentJournalDispatchRejection {
-  if (error instanceof ClaudeDispatchContentError) {
-    return claudeDispatchRejection(error.failure)
-  }
-  console.warn('[claude-dispatch] message could not be handed to Claude:', error)
-  return claudeDispatchRejection(agentSessionFailureFact('writeFailed'))
-}
-
 /** Match Claude exactly: leading whitespace prevents slash-command expansion. */
 export function claudeDispatchInvokesSlashCommand(content: readonly unknown[]): boolean {
   return claudeDispatchPrompt(content)?.startsWith('/') === true

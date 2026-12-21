@@ -1,7 +1,11 @@
+import { isRootClaudeFrame } from '../structured/turns/claude-turn-opening'
+import { claudeUsesExternalAuth } from '../structured/startup/claude-external-auth'
 import type { ProviderRelayKeepSpec } from '../../daemon/protocol/daemon-provider-relay-protocol'
 import type { RelayedProviderChild } from '../../provider-relay/relayed-provider-child'
-import { ClaudeAssistantFailures } from '../structured/journal/claude-assistant-failures'
-import { readClaudeReportedPermissionMode } from '../structured/startup/claude-structured-init-proof'
+import {
+  readClaudeInit,
+  readClaudeReportedPermissionMode
+} from '../structured/startup/claude-structured-init-proof'
 import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk'
 import { mcpServerSetKey, type McpServerIdentity } from '../../mcp-servers/mcp-server-set-key'
 import { settleRelayedReplay } from '../../provider-relay/relayed-provider-replay-settle'
@@ -73,7 +77,7 @@ function claudeKeptToolsOutgrown(child: RelayedProviderChild, currentKey: string
 }
 
 export type ClaudeKeptMode = {
-  externalApiKey?: true
+  rootAuth?: { sessionId: string; externalApiKey: boolean }
   /** Claude's last reported mode as the daemon kept it, when it kept one. */
   confirmedMode: string | null | undefined
   /** Launched on the user's own settings and still in the mode its init reported from them. */
@@ -101,12 +105,23 @@ export function feedClaudeKeptModeLines(
   if (child.initializeLine) {
     observe?.(`${child.initializeLine}\n`)
   }
-  const auth = new ClaudeAssistantFailures()
+  let rootAuth: ClaudeKeptMode['rootAuth']
   let confirmed: string | null | undefined
   let launched: string | null | undefined
   for (const line of lines) {
     observe?.(`${line}\n`)
-    const mode = readKeptMode(line, auth)
+    const frame = readKeptFrame(line)
+    if (!frame) {
+      continue
+    }
+    const mode = readClaudeReportedPermissionMode(frame)
+    if (line.startsWith(INIT) && isRootClaudeFrame(frame) && frame.parent_tool_use_id == null) {
+      const init = readClaudeInit(frame)
+      const externalApiKey = claudeUsesExternalAuth({ init })
+      if (init && frame.subtype === 'init' && (externalApiKey || frame.apiKeySource === 'none')) {
+        rootAuth = { sessionId: init.providerSessionId, externalApiKey }
+      }
+    }
     if (mode !== undefined && line.startsWith(INIT)) {
       launched = mode
     }
@@ -114,7 +129,7 @@ export function feedClaudeKeptModeLines(
   }
   const ownLaunch = noteWords(child).includes(OWN_SETTINGS_NOTE)
   return {
-    ...(auth.usesExternalAuth ? { externalApiKey: true } : {}),
+    rootAuth,
     confirmedMode: confirmed,
     ownSettings: ownLaunch && launched != null && confirmed === launched
   }
@@ -124,14 +139,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function readKeptMode(line: string, auth: ClaudeAssistantFailures): string | null | undefined {
+function readKeptFrame(line: string): Record<string, unknown> | undefined {
   try {
     const frame: unknown = JSON.parse(line)
-    if (!isRecord(frame)) {
-      return undefined
-    }
-    auth.observe(frame)
-    return readClaudeReportedPermissionMode(frame)
+    return isRecord(frame) ? frame : undefined
   } catch {
     return undefined
   }

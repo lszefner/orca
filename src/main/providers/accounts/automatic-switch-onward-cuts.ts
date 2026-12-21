@@ -1,4 +1,3 @@
-import { protectsClaudeProject } from '../../claude-accounts/profiles/routing/claude-project-accounts'
 import type { OrderedAccountProvider } from '../../../shared/agent-accounts/provider-account-order'
 import { getOptionalEmailAccountInlineLabel } from '../../../shared/agent-accounts/managed-account-display-names'
 import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
@@ -105,13 +104,6 @@ export function onwardSwitchMeta(
           )
         : { reasons: cuts.map((cut) => ({ cut, reason })) }
   }
-}
-
-export async function unboundClaudeCuts(cuts: readonly AutomaticAccountSwitchCut[]) {
-  const protectedCuts = await Promise.all(
-    cuts.map((c) => c.record && protectsClaudeProject(c.record))
-  )
-  return cuts.filter((_, index) => !protectedCuts[index])
 }
 
 export function filterManagedSwitchCuts(

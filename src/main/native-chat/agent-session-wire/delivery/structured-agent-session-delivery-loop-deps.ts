@@ -60,7 +60,10 @@ export type StructuredAgentSessionDeliveryLoopDeps = {
   /** `due`: this chat's tools changed since its child launched and it owes no work (see
    *  `launchToolsRefreshDue`), so the input needs a child that has them; `pending`: it does, but
    *  the kept child's replay isn't durable yet, so the input reaches neither child for now. */
-  launchToolsRefreshDue?: (sessionId: string, continuingId: string) => Promise<LaunchToolsRefresh>
+  launchToolsRefreshDue?: {
+    (sessionId: string, continuingId: string): Promise<LaunchToolsRefresh>
+    outdated?: (sessionId: string) => boolean
+  }
   readiness: (
     sessionId: string,
     child: StructuredAgentSessionProviderChildIdentity
@@ -119,11 +122,11 @@ export function launchToolsRefreshDue(
     toolsOutdated: boolean,
     owesWork: () => Promise<boolean>
   ) => boolean | 'pending' | undefined | Promise<boolean | 'pending' | undefined>
-): ((sessionId: string, continuingId: string) => Promise<LaunchToolsRefresh>) | undefined {
+): StructuredAgentSessionDeliveryLoopDeps['launchToolsRefreshDue'] {
   if (!launchTools && !keptLaunchOutgrown) {
     return undefined
   }
-  return async (sessionId, continuingId) => {
+  const refresh = async (sessionId: string, continuingId: string): Promise<LaunchToolsRefresh> => {
     let owed: Promise<boolean> | undefined
     const owes = () => (owed ??= owesWork(sessionId, continuingId))
     const outdated = launchTools?.outdated(sessionId) === true
@@ -139,6 +142,7 @@ export function launchToolsRefreshDue(
       (outgrown || (await launchTools?.changed(sessionId)) === true)
     return due ? 'due' : 'not-due'
   }
+  return Object.assign(refresh, { outdated: launchTools?.outdated })
 }
 
 /** Combined pre-write launch refresh check for changed tools or an upgraded CLI. */
