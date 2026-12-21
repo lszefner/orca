@@ -6,7 +6,7 @@ const CACHE_LIMIT = 100
 
 const cache = new Map<string, { at: number; result: Promise<SiteCookieSource | null> }>()
 
-/** The browser profile on this computer that most recently wrote cookies for the site, if any. */
+/** The preferred local profile with importable cookies for the site, if any. */
 export function findSiteCookieSource(site: string): Promise<SiteCookieSource | null> {
   const cached = cache.get(site)
   if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
