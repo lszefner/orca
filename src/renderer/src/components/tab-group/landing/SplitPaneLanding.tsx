@@ -268,6 +268,7 @@ export function SplitPaneLanding({
               />
               <CommandList
                 ref={listRef}
+                className={workspaces?.length ? 'h-84!' : undefined}
                 data-focus-behavior="page"
                 onPointerMoveCapture={() => {
                   selectionDuringGestureRef.current = selected
