@@ -22,12 +22,17 @@ function launchArgs(choice: AgentChatPermissionChoice): string[] {
 
 /** A reattach of an agent launched with `choice` whose settings default is `settings`, after the
  *  mode reports `reports`, as the daemon hands it back. */
-function reattach(choice: AgentChatPermissionChoice, settings: string, reports: string[]) {
+function reattach(
+  choice: AgentChatPermissionChoice,
+  settings: string,
+  reports: string[],
+  apiKeySource?: string
+) {
   const launched = claudeStructuredPermissionOptions(choice).permissionMode
   const init =
     choice === 'own' ? settings : choice === 'full-access' ? 'bypassPermissions' : launched
   const lines = [
-    JSON.stringify({ type: 'system', subtype: 'init', permissionMode: init }),
+    JSON.stringify({ type: 'system', subtype: 'init', permissionMode: init, apiKeySource }),
     ...reports.map((mode) =>
       JSON.stringify({ type: 'system', subtype: 'status', status: null, permissionMode: mode })
     )
@@ -55,6 +60,11 @@ function sequences(length: number): string[][] {
 }
 
 describe('a kept Claude agent and "your Claude settings"', () => {
+  it('retains the root credential report even when a later mode change was acknowledged', () => {
+    expect(reattach('own', 'default', ['plan'], 'apiKeyHelper').mode.externalApiKey).toBe(true)
+    expect(reattach('own', 'default', ['plan'], 'none').mode.externalApiKey).toBeUndefined()
+  })
+
   it('keeps the agent only when it runs the mode its own settings gave it, else owes a fresh one', () => {
     for (const choice of LAUNCHES) {
       for (const settings of ['default', 'acceptEdits', 'bypassPermissions']) {

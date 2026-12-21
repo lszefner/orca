@@ -1,5 +1,6 @@
 import type { ProviderRelayKeepSpec } from '../../daemon/protocol/daemon-provider-relay-protocol'
 import type { RelayedProviderChild } from '../../provider-relay/relayed-provider-child'
+import { ClaudeAssistantFailures } from '../structured/journal/claude-assistant-failures'
 import { readClaudeReportedPermissionMode } from '../structured/startup/claude-structured-init-proof'
 import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk'
 import { mcpServerSetKey, type McpServerIdentity } from '../../mcp-servers/mcp-server-set-key'
@@ -72,6 +73,7 @@ function claudeKeptToolsOutgrown(child: RelayedProviderChild, currentKey: string
 }
 
 export type ClaudeKeptMode = {
+  externalApiKey?: true
   /** Claude's last reported mode as the daemon kept it, when it kept one. */
   confirmedMode: string | null | undefined
   /** Launched on the user's own settings and still in the mode its init reported from them. */
@@ -99,11 +101,12 @@ export function feedClaudeKeptModeLines(
   if (child.initializeLine) {
     observe?.(`${child.initializeLine}\n`)
   }
+  const auth = new ClaudeAssistantFailures()
   let confirmed: string | null | undefined
   let launched: string | null | undefined
   for (const line of lines) {
     observe?.(`${line}\n`)
-    const mode = readKeptMode(line)
+    const mode = readKeptMode(line, auth)
     if (mode !== undefined && line.startsWith(INIT)) {
       launched = mode
     }
@@ -111,6 +114,7 @@ export function feedClaudeKeptModeLines(
   }
   const ownLaunch = noteWords(child).includes(OWN_SETTINGS_NOTE)
   return {
+    ...(auth.usesExternalAuth ? { externalApiKey: true } : {}),
     confirmedMode: confirmed,
     ownSettings: ownLaunch && launched != null && confirmed === launched
   }
@@ -120,10 +124,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function readKeptMode(line: string): string | null | undefined {
+function readKeptMode(line: string, auth: ClaudeAssistantFailures): string | null | undefined {
   try {
     const frame: unknown = JSON.parse(line)
-    return isRecord(frame) ? readClaudeReportedPermissionMode(frame) : undefined
+    if (!isRecord(frame)) {
+      return undefined
+    }
+    auth.observe(frame)
+    return readClaudeReportedPermissionMode(frame)
   } catch {
     return undefined
   }

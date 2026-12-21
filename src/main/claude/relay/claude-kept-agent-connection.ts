@@ -20,12 +20,16 @@ import { withLostProviderOutcome } from '../../provider-process/provider-process
 import { withObservedProviderExit } from '../../native-chat/agent-session-wire/startup/structured-agent-session-failure-text'
 import { createClaudeControlSurface } from '../sdk-transport/claude-agent-sdk-control-requests'
 import { relayedClaudeChildTree } from './claude-relayed-child-tree'
-import { claudeKeptLaunchOutgrown, feedClaudeKeptModeLines } from './claude-relay-kept-mode'
+import {
+  claudeKeptLaunchOutgrown,
+  feedClaudeKeptModeLines,
+  type ClaudeKeptMode
+} from './claude-relay-kept-mode'
 import { createClaudeKeptLinePump } from './claude-kept-line-pump'
 import { DaemonProtocolError } from '../../daemon/protocol/daemon-errors'
 
 /** Present on a connection to an agent that kept running while Orca was closed. */
-export type ClaudeKeptAgentRelay = {
+export type ClaudeKeptAgentRelay = ClaudeKeptMode & {
   /** Lets the kept output through once the chat can route it. */
   releaseOutput: () => void
   /** Background tasks open when the last app let go, and those that ended since: this app never
@@ -33,10 +37,6 @@ export type ClaudeKeptAgentRelay = {
   taskIds: readonly string[]
   /** False when no app handed the daemon its open work (a crash): the saved rows are the record. */
   workCarried: boolean
-  /** Claude's last reported mode as the daemon kept it, when it kept one. */
-  confirmedMode: string | null | undefined
-  /** It runs the user's own Claude settings, as launched: only then does that choice keep it. */
-  ownSettings: boolean
   /** Reattached for a launch whose tools it lacks: a fresh agent is due once its replay is acked. */
   launchOutgrown: Awaited<ReturnType<typeof claudeKeptLaunchOutgrown>>
 }
