@@ -110,8 +110,9 @@ export function TerminalSplitWorkspaceSurfaces({
           )
         })}
       <NativeChatSurfaceHost
-        activeWorktreeId={activeChatWorktreeId}
-        isTerminalViewActive={activeView === 'terminal' && !projectPanes.tree}
+        activeWorktreeId={projectPanes.tree ? null : activeChatWorktreeId}
+        isTerminalViewActive={activeView === 'terminal'}
+        paneWorktrees={projectPanes.visible}
       />
     </div>
   )
