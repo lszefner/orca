@@ -85,6 +85,37 @@ export function selectProjectPane(
   return tree === panes.tree && panes.focused === active ? panes : { tree, focused: active }
 }
 
+export function retainedSplitPath(
+  tree: PaneLayout,
+  path: string[],
+  visible: (key: string) => boolean
+): string[] | null {
+  function hasVisible(node: PaneLayout): boolean {
+    return node.type === 'leaf'
+      ? visible(node.groupId)
+      : hasVisible(node.first) || hasVisible(node.second)
+  }
+
+  const retained: string[] = []
+  let index = 0
+  let node = tree
+  while (node.type === 'split') {
+    // Only splits with two visible branches consume a step in the projected path.
+    const first = hasVisible(node.first)
+    const second = hasVisible(node.second)
+    if (first && second && index === path.length) {
+      return retained
+    }
+    const side = first && second ? path[index++] : first ? 'first' : 'second'
+    if (side !== 'first' && side !== 'second') {
+      return null
+    }
+    retained.push(side)
+    node = node[side]
+  }
+  return null
+}
+
 export function landingPlacement(
   node: PaneLayout | undefined,
   groupId: string
