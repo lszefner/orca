@@ -1,10 +1,36 @@
-import { getExecutionHostLabel } from '../../../../../shared/execution-host/execution-host'
+import { findIndexedProjectGroupOwner } from '@/lib/workspace/ownership/worktree-runtime-owner-index'
+import type { FolderWorkspace } from '../../../../../shared/folder-workspaces/folder-workspace-types'
+import type { ProjectGroup } from '../../../../../shared/project/groups/project-group-types'
+import {
+  getExecutionHostLabel,
+  getRepoExecutionHostId,
+  type ExecutionHostId
+} from '../../../../../shared/execution-host/execution-host'
 import { getRuntimePathBasename } from '../../../../../shared/file-access/cross-platform-path'
 import {
   getRepoDisplayLabelKey,
   getRepoDisplayLabelsByPath
 } from '../../../../../shared/repository/appearance/repo-display-labels'
 import type { ProjectPaneOwner } from './project-panes'
+
+export function getPaneGroupName(
+  row: FolderWorkspace,
+  matches: readonly ProjectGroup[] | undefined,
+  hostId: ExecutionHostId
+): string | undefined {
+  // A legacy folder can default to local even when its group spans hosts.
+  if (!matches || (!row.executionHostId && !row.connectionId && matches.length > 1)) {
+    return undefined
+  }
+  const group = findIndexedProjectGroupOwner(matches, row.projectGroupId, hostId)
+  if (
+    matches.length > 1 &&
+    matches.filter((item) => getRepoExecutionHostId(item) === hostId).length > 1
+  ) {
+    return undefined
+  }
+  return group?.name
+}
 
 // Only qualify visible owners, keeping the picker and pane headers on the same labels.
 export function disambiguateProjectPaneLabels(
