@@ -11,6 +11,10 @@ import {
 } from '../../../provider-relay/provider-relay-launch-inventory'
 import { installClaudeProfileRouter } from './claude-profile-installed-router'
 import { resolveObservedClaudeFolderSummary } from '../../selection/observed-claude-managed-login'
+import {
+  commitAgentSessionProcessIdentity,
+  withLease
+} from '../../../runtime/agent-session/ownership/agent-session-lease-transitions'
 import { applyAgentSessionOwnerProof } from '../../../runtime/agent-session/ownership/agent-session-owner-proof'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -134,13 +138,11 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
       )
     await expect(routes.recipe(chat.location, bound)).resolves.toEqual(own)
     await expect(routes.recipe(chat.location, keep(bound, original))).resolves.toEqual(own)
-    await expect(
-      routes.recipe(chat.location, adopt({ ...own!, home: personalRepo }))
-    ).rejects.toThrow('could not match')
+    await expect(routes.check({ ...own!, home: personalRepo })).rejects.toThrow('could not match')
     const assertCurrent = await routes.check(own)
     expect(assertCurrent).not.toThrow()
     settings.claudeManagedAccounts.push({ ...settings.claudeManagedAccounts[0], id: 'duplicate' })
-    await expect(routes.recipe(chat.location, bound)).rejects.toThrow('one local')
+    await expect(routes.check(own)).rejects.toThrow('one local')
     expect(assertCurrent).toThrow('one local')
     settings.claudeManagedAccounts.pop()
 
@@ -168,7 +170,9 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
     roles.personal.orgId = 'replacement'
     await configure(workRoot)
     const replacement = await routes.recipe(personal)
-    await expect(routes.recipe(chat.location, bound)).rejects.toThrow('one local')
+    const recorded = await routes.recipe(chat.location, bound)
+    expect(recorded).toEqual(own)
+    await expect(routes.check(recorded)).rejects.toThrow('one local')
     await expect(routes.recipe(chat.location, unbound)).rejects.toThrow('could not match')
     expect(() => keep(unbound, replacement!.projectIdentity!)).toThrow('retained Claude')
     expect(() => keep(bound, replacement!.projectIdentity!)).toThrow('retained Claude')
@@ -208,7 +212,7 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
 })
 
 it.runIf(process.platform === 'darwin')(
-  'requires the retained Claude process start on a tokenless Mac relay',
+  'recovers the same Mac process across interrupted owner proofs without a managed login',
   async () => {
     const temp = await mkdtemp(join(tmpdir(), 'orca-project-relay-'))
     const settings = getDefaultSettings(temp)
@@ -230,9 +234,9 @@ it.runIf(process.platform === 'darwin')(
     )
     const record = agentSessionRecordFixture()
     const recipe = {
-      route: 'system' as const,
-      home: join(temp, '.claude'),
-      configDir: null,
+      route: 'managed' as const,
+      home: router.accountHome('missing'),
+      accountId: 'missing',
       projectIdentity: 'a'.repeat(64)
     }
     const saved = withAcquiredAgentSessionAccount(record, { generation: 'first', recipe })
@@ -252,28 +256,76 @@ it.runIf(process.platform === 'darwin')(
         pendingCount: 0
       }
     }
-    const resume = (processStartTimeMs: number | null) =>
-      claudeProjectLaunch(
-        {
-          ...saved,
-          lastRunPlacement: {
-            kind: 'relayed',
-            fence: record.lease.runtimeFence,
-            relayId: relay.info.relayId,
-            daemon: { instance: relay.daemonInstance, pid: 1, startedAtMs: 1 },
-            agent: { ...record.lease.ownerProcess!, pid: process.pid, processStartTimeMs }
-          }
-        },
-        keptClaudeAgentAccountHome(saved)?.path
-      )
+    const placed = (processStartTimeMs: number | null) => ({
+      launchedAccount: {
+        fence: 7,
+        route: recipe.route,
+        accountId: recipe.accountId,
+        accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: recipe.home }
+      },
+      ...saved,
+      lastRunPlacement: {
+        kind: 'relayed' as const,
+        fence: record.lease.runtimeFence,
+        relayId: relay.info.relayId,
+        daemon: { instance: relay.daemonInstance, pid: 1, startedAtMs: 1 },
+        agent: { ...record.lease.ownerProcess!, pid: process.pid, processStartTimeMs }
+      }
+    })
+    const resume = (record: typeof saved) =>
+      claudeProjectLaunch(record, keptClaudeAgentAccountHome(record)?.path)
     installClaudeProfileRouter(router, routes)
     rememberKeptProviderRelay(record.sessionId, relay)
     try {
       const start = await readProcessStartTimeMs(process.pid)
       expect(start).toBeGreaterThan(0)
-      await expect(resume(start)).resolves.toMatchObject({ recipe })
-      await expect(resume(start! - 10000)).rejects.toThrow('retained Claude')
-      await expect(resume(null)).rejects.toThrow('retained Claude')
+      await expect(resume(placed(start! - 10000))).rejects.toThrow('retained Claude')
+      await expect(resume(placed(null))).rejects.toThrow('retained Claude')
+      const { sessionId } = saved
+      const { daemon, agent } = placed(start).lastRunPlacement
+      const commit = (prior: typeof saved, fence: number, relayId = 'one') => {
+        const spawnToken = `reservation-${fence}`
+        return commitAgentSessionProcessIdentity({
+          record: withLease(prior, {
+            ...prior.lease,
+            runtimeFence: fence,
+            claimStatus: 'reserved',
+            handoffStage: 'new-owner-proving',
+            ownerProcess: null,
+            reservedSpawnToken: spawnToken
+          }),
+          sessionId,
+          fence,
+          now: 31000,
+          process: { ...agent, spawnToken },
+          placement: { kind: 'relayed', relayId, daemon }
+        })
+      }
+      const prove = (record: typeof saved) =>
+        applyAgentSessionOwnerProof(
+          record,
+          {
+            sessionId,
+            fence: record.lease.runtimeFence,
+            now: 32000,
+            launchAccount: {
+              kind: 'kept',
+              verifiedProjectIdentity: recipe.projectIdentity,
+              accountAcquisitionGeneration: 'renewed'
+            }
+          },
+          30000
+        )
+      const interrupted = commit(placed(start), 8)
+      const restarted = commit(interrupted, 9)
+      const retained = await resume(restarted)
+      expect(retained.recipe).toEqual(recipe)
+      await expect(retained.checks.checkProjectAccount?.()).rejects.toThrow('one local')
+      await expect(resume(prove(commit(restarted, 10)))).resolves.toMatchObject({ recipe })
+      const replacement = commit(restarted, 10, 'other')
+      expect(() => prove(replacement)).toThrow('retained Claude')
+      relay.info.relayId = 'other'
+      await expect(resume(replacement)).rejects.toThrow('retained Claude')
     } finally {
       forgetKeptProviderRelay(record.sessionId, relay)
       installClaudeProfileRouter(undefined)

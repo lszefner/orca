@@ -135,7 +135,8 @@ export function applyAgentSessionOwnerProof(
     launchAccount.verifiedProjectIdentity &&
     (!launchedAccount ||
       !launchAccount.accountAcquisitionGeneration ||
-      priorReceipt?.recipe.projectIdentity !== launchAccount.verifiedProjectIdentity)
+      priorReceipt?.recipe.projectIdentity !== launchAccount.verifiedProjectIdentity ||
+      priorReceipt.fence !== record.launchedAccount?.fence)
   ) {
     throw new Error('Orca lost the retained Claude account receipt.')
   }

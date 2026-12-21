@@ -220,7 +220,7 @@ export class ClaudeProjectAccounts {
     }
     const previous = prior && acquiredAgentSessionAccount(prior, location.executionHostId)?.recipe
     if (previous?.projectIdentity) {
-      await this.check(previous)
+      // Home lookup and replay use the receipt. Fresh launches and sends check the live login.
       return previous
     }
     const config = await this.readPolicy()

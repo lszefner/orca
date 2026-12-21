@@ -23,7 +23,9 @@ async function retainedProcessMatches(record: AgentSessionRecord, pid: number): 
   if (
     !receipt?.recipe.projectIdentity ||
     run?.kind !== 'relayed' ||
-    run.fence !== receipt.fence ||
+    receipt.fence < (run.launchFence ?? run.fence) ||
+    receipt.fence > run.fence ||
+    run.fence > receipt.observedThroughFence ||
     run.workload ||
     run.outcomeLost ||
     relayedPlacementRootExited(record, run) ||
@@ -32,7 +34,8 @@ async function retainedProcessMatches(record: AgentSessionRecord, pid: number): 
     relay.info.chatKey !== sessionId ||
     run.agent.pid !== pid ||
     run.agent.hostId !== receipt.hostId ||
-    run.agent.spawnToken !== receipt.spawnToken ||
+    // Tokenless reattachment can commit a new reservation before renewing the receipt.
+    ((token || run.fence === receipt.fence) && run.agent.spawnToken !== receipt.spawnToken) ||
     (process.platform === 'linux' && !token)
   ) {
     return false
@@ -49,31 +52,26 @@ export async function claudeProjectLaunch(record: AgentSessionRecord, keptHome?:
   if (!projects && (await protectsClaudeProject(record))) {
     throw new Error('Claude project account routing is unavailable.')
   }
+  const pid = keptRunningProviderRelayPid(record.sessionId)
   const recipe = await projects?.recipe(record.location, record)
-  const keptPid = recipe ? keptRunningProviderRelayPid(record.sessionId) : null
-  if (
-    recipe &&
-    keptPid !== null &&
-    (keptHome !== recipe.home || !(await retainedProcessMatches(record, keptPid)))
-  ) {
-    throw new Error('Orca could not verify the retained Claude account.')
+  if (recipe && pid !== null) {
+    if (keptHome !== recipe.home || !(await retainedProcessMatches(record, pid))) {
+      throw new Error('Orca could not verify the retained Claude account.')
+    }
+  } else if (recipe?.route === 'managed') {
+    await projects?.check(recipe)
+    await projects?.router.prepareAccount(recipe.accountId)
   }
   return {
     recipe,
     checks: {
-      projectKeptPid: keptPid,
+      projectKeptPid: recipe ? pid : null,
       checkProjectAccount:
         projects &&
         record.location.executionHostId === 'local' &&
         record.location.wslDistro === null
           ? () => projects.check(recipe)
           : undefined
-    },
-    async prepare(env: Record<string, string>) {
-      if (recipe?.route === 'managed') {
-        await projects?.router.prepareAccount(recipe.accountId)
-      }
-      return this.pin(env)
     },
     pin(env: Record<string, string>) {
       if (!recipe) {

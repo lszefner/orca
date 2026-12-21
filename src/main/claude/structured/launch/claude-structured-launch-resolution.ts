@@ -124,7 +124,6 @@ export function claudeStructuredLaunchPart(
     const keptAccountHome = keptClaudeAgentAccountHome(record)
     const accountHome = keptAccountHome ?? requireLegacyAgentSessionAccountHome(record.accountHome)
     const router = getClaudeProfileRouter()
-    const project = await claudeProjectLaunch(record, keptAccountHome?.path)
     const active = activeProviderContext(record)
     const head = active.head?.handle ?? null
     if (
@@ -135,6 +134,7 @@ export function claudeStructuredLaunchPart(
     ) {
       throw new Error('claude durable resume identity changed before spawn')
     }
+    const project = await claudeProjectLaunch(record, keptAccountHome?.path)
     const fork = pendingAgentSessionRewindFork(record.rewind, head?.nativeId)
     const providerSessionId = fork
       ? fork.sessionId
@@ -241,7 +241,7 @@ export function claudeStructuredLaunchPart(
       sources,
       { runtimeOnPath: false }
     )
-    const baseEnv = await project.prepare(resolvedEnv)
+    const baseEnv = project.pin(resolvedEnv)
     const accountRecipe =
       project.recipe ??
       (await prepareClaudeLaunchAccount(router, baseEnv, accountHome.path, followDesktopSelection))
