@@ -25,7 +25,16 @@ import { isSplitLandingGroup } from '@/store/slices/tabs/split-landing-groups'
 import { activateWorktreeFromSidebar } from '@/lib/workspace/activation/sidebar-worktree-activation'
 import { getResolvedExecutionHostIdForWorktree } from '@/lib/workspace/ownership/resolved-worktree-execution-host'
 import { getRepoExecutionHostId } from '../../../../../shared/execution-host/execution-host'
-import { folderWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
+import { isHostCatalogIdentityCurrent } from '@/store/host-catalog/host-catalog-fence'
+import {
+  getRuntimeTargetHostId,
+  ipcOrRuntimeTargetForHostId
+} from '@/runtime/rpc/targets/runtime-client-target'
+import { getFolderWorkspaceHostId } from '../../../../../shared/folder-workspaces/folder-workspace-host-id'
+import {
+  folderWorkspaceKey,
+  parseWorkspaceKey
+} from '../../../../../shared/workspace/identity/workspace-scope'
 import { isWorktreeRetiredByRemoval } from '../../../../../shared/worktree/removal/removal-visibility'
 import {
   buildSplitNode,
@@ -84,31 +93,23 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
       )
     }
     const groupsById = new Map(groups.map((group) => [group.id, group]))
+    const foldersByKey = new Map<string, (typeof folderWorkspaces)[number]>()
     for (const row of folderWorkspaces) {
       const group = groupsById.get(row.projectGroupId)
       const id = folderWorkspaceKey(row.id)
       locations.set(id, { path: row.folderPath, group: group?.name })
-      add(
-        {
-          id,
-          hostId: getRepoExecutionHostId({
-            executionHostId: row.executionHostId ?? group?.executionHostId,
-            connectionId: row.connectionId ?? group?.connectionId
-          }),
-          label: row.name
-        },
-        row.isArchived
-      )
+      const owner = { id, hostId: getFolderWorkspaceHostId(row, groups), label: row.name }
+      foldersByKey.set(getWorktreeHostIdentity(owner), row)
+      add(owner, row.isArchived)
     }
     const owners = Array.from(byId.values())
     disambiguateProjectPaneLabels(owners, locations)
     return {
       repos,
+      foldersByKey,
       owners,
       byId,
-      byKey: new Map<string, ProjectPaneOwner>(
-        owners.map((owner) => [getWorktreeHostIdentity(owner), owner])
-      )
+      byKey: new Map<string, ProjectPaneOwner>(owners.map((o) => [getWorktreeHostIdentity(o), o]))
     }
   }, [worktrees, repos, groups, folderWorkspaces, snapshot])
 }
@@ -128,14 +129,10 @@ function activate(owner: ProjectPaneOwner): boolean {
 }
 
 export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
-  const {
-    activeWorktreeId,
-    activeView,
-    workspaceSessionReady,
-    startupWorktreeRefreshCompleted,
-    activeWorktreeDeferralHostId
-  } = controller
-  const { repos, owners, byId, byKey } = useOwners(controller)
+  const { activeWorktreeId } = controller
+  const { repos, foldersByKey, owners, byId, byKey } = useOwners(controller)
+  const folderCatalogs = useAppStoreKey('folderWorkspaceCatalogByHost')
+  const removedRuntimeEnvironmentIds = useAppStoreKey('removedRuntimeEnvironmentIds')
   const authority = useAppStoreKey('worktreeCatalogAuthorityByRepoHost')
   const [stored, setStored] = useState(readProjectPanes)
   const active = activeWorktreeId && byId.get(activeWorktreeId)
@@ -144,10 +141,10 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
     isMainWindow() &&
     hasWindowOwnershipSnapshotHydrated() &&
     controller.hydrationSucceeded &&
-    active.hostId === activeWorktreeDeferralHostId &&
-    workspaceSessionReady &&
-    startupWorktreeRefreshCompleted &&
-    activeView === 'terminal' &&
+    active.hostId === controller.activeWorktreeDeferralHostId &&
+    controller.workspaceSessionReady &&
+    controller.startupWorktreeRefreshCompleted &&
+    controller.activeView === 'terminal' &&
     CSS.supports('position-anchor', '--project')
   const worktreesByRepo = useAppStoreKey('worktreesByRepo')
   // Pending hosts and host twins keep their saved slots without projecting a surface.
@@ -159,6 +156,15 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
     const id = getWorktreeIdFromHostIdentity(key)
     if (!host || !isWorkspaceOwnedByThisWindow(id, host)) {
       return false
+    }
+    if (parseWorkspaceKey(id)?.type === 'folder') {
+      const folder = foldersByKey.get(key)
+      if (folder) {
+        return !folder.isArchived
+      }
+      const target = ipcOrRuntimeTargetForHostId(host)
+      const catalog = target && folderCatalogs[getRuntimeTargetHostId(target)]
+      return !catalog || !isHostCatalogIdentityCurrent({ removedRuntimeEnvironmentIds }, catalog)
     }
     const repoId = getRepoIdFromWorktreeId(id)
     if (!authority[worktreeCatalogVersionKey(repoId, host)]) {
