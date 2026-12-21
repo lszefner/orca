@@ -41,6 +41,7 @@ export async function activateWorktreeFromSidebar(
     navigationIntent: 'user-open',
     showWorkspaceList: true,
     revealInSidebar: false,
+    ...(options?.fromProjectPane ? { fromProjectPane: true } : {}),
     ...(executionHostId ? { executionHostId } : {})
   })
   if (activated === false) {
