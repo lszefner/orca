@@ -1,7 +1,5 @@
-import {
-  findIndexedRepoOwner,
-  findIndexedRepoOwnerForHost
-} from '@/lib/workspace/ownership/repo-owner-index'
+import { findIndexedRepoOwnerForHost } from '@/lib/workspace/ownership/repo-owner-index'
+import { activateProjectPane as activate, gitPaneOwner } from './project-pane-activation'
 import { useRetainProjectWorktree } from './use-retain-project-worktree'
 import {
   getWorktreeHostIdentity,
@@ -18,9 +16,8 @@ import { useCallback, useLayoutEffect, useEffect, useEffectEvent, useMemo, useSt
 import { useAppStore } from '@/store'
 import { appStoreActions } from '@/store/actions'
 import { useAppStoreKey } from '@/store/use-app-store-keys'
-import { useAllWorktrees } from '@/store/slices/worktrees/listing/use-worktree-catalog'
+import { getIndexedAllWorktrees } from '@/store/slices/worktrees/listing/worktree-catalog-index'
 import { isSplitLandingGroup } from '@/store/slices/tabs/split-landing-groups'
-import { activateWorktreeFromSidebar } from '@/lib/workspace/activation/sidebar-worktree-activation'
 import { getResolvedExecutionHostIdForWorktree } from '@/lib/workspace/ownership/resolved-worktree-execution-host'
 import { getRepoExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 import { isHostCatalogIdentityCurrent } from '@/store/host-catalog/host-catalog-fence'
@@ -54,7 +51,7 @@ import type { TerminalWorkspaceStoreController } from './use-terminal-workspace-
 
 function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
   const snapshot = useWindowOwnershipSnapshot()
-  const worktrees = useAllWorktrees()
+  const worktreesByRepo = useAppStoreKey('worktreesByRepo')
   const repos = useAppStoreKey('repos')
   const groups = useAppStoreKey('projectGroups')
   const restored = useAppStoreKey('restoredRuntimeHostIdByWorkspaceSessionKey')
@@ -75,16 +72,19 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
       seen.add(owner.id)
     }
     const locations = new Map<string, { path: string; group?: string }>()
-    for (const row of worktrees) {
-      const unqualified = !row.hostId && findIndexedRepoOwner(repos, row.repoId)
-      const hostId = row.hostId ?? (unqualified ? getRepoExecutionHostId(unqualified) : undefined)
-      const repo = hostId && findIndexedRepoOwnerForHost(repos, row.repoId, hostId)
+    // The display catalog folds direct SSH and hub publications with the same physical host.
+    for (const row of getIndexedAllWorktrees(worktreesByRepo)) {
+      const owner = gitPaneOwner(worktreesByRepo, repos, row.id)
+      if (!owner) {
+        continue
+      }
+      const repo = findIndexedRepoOwnerForHost(repos, row.repoId, owner.hostId)
       locations.set(row.id, { path: row.path })
       const name = row.displayName || row.branch
       add(
         {
           id: row.id,
-          hostId,
+          ...owner,
           label: repo && repo.displayName !== name ? `${repo.displayName} / ${name}` : name
         },
         !repo || Boolean(repo.hiddenAt) || row.isArchived || isWorktreeRetiredByRemoval(row)
@@ -118,21 +118,7 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
       byId,
       byKey: new Map<string, ProjectPaneOwner>(owners.map((o) => [getWorktreeHostIdentity(o), o]))
     }
-  }, [worktrees, repos, groups, restored, folderWorkspaces, snapshot])
-}
-
-function activate(owner: ProjectPaneOwner): boolean {
-  const state = useAppStore.getState()
-  if (
-    !isWorkspaceOwnedByThisWindow(owner.id, owner.hostId) ||
-    getResolvedExecutionHostIdForWorktree(state, owner.id) !== owner.hostId
-  ) {
-    return false
-  }
-  if (state.activeWorktreeId !== owner.id) {
-    void activateWorktreeFromSidebar(owner.id, owner.hostId)
-  }
-  return useAppStore.getState().activeWorktreeId === owner.id
+  }, [worktreesByRepo, repos, groups, restored, folderWorkspaces, snapshot])
 }
 
 export function useProjectPanes(controller: TerminalWorkspaceStoreController) {

@@ -1,7 +1,12 @@
 import { createContext } from 'react'
 import type { ExecutionHostId } from '../../../../../shared/execution-host/execution-host'
 
-export type ProjectPaneOwner = { id: string; hostId?: ExecutionHostId; label: string }
+export type ProjectPaneOwner = {
+  id: string
+  hostId?: ExecutionHostId
+  ownerKey?: string
+  label: string
+}
 
 export const ProjectPanesContext = createContext<{
   owners: readonly ProjectPaneOwner[]

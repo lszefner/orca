@@ -1,3 +1,7 @@
+import {
+  findIndexedWorktreeOwnerForHost,
+  findIndexedWorktrees
+} from '@/lib/workspace/ownership/worktree-runtime-owner-index'
 import { getIndexedWorktreesById } from '@/store/slices/worktrees/listing/worktree-catalog-index'
 import { worktreeCatalogConfirmsAbsence } from '@/store/slices/worktrees/listing/worktree-catalog-absence'
 import {
@@ -35,7 +39,15 @@ export function useRetainProjectWorktree(enabled: boolean, repos: readonly Repo[
       return false
     }
     const options = worktreeHostMatchOptions({ repos }, repoId, host)
-    const rows = getIndexedWorktreesById(selectWorktreesByRepo(catalog), id)
+    const worktrees = selectWorktreesByRepo(catalog)
+    // A rival transport can mask the saved host in the deduplicated catalog.
+    if (
+      findIndexedWorktrees(worktrees, id, host).length > 1 &&
+      !findIndexedWorktreeOwnerForHost(worktrees, id, host)
+    ) {
+      return true
+    }
+    const rows = getIndexedWorktreesById(worktrees, id)
     if (
       rows.some(
         (row) =>
