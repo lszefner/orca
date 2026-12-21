@@ -1,3 +1,5 @@
+import { resolveObservedClaudeFolderSummary } from '../../selection/observed-claude-managed-login'
+import { applyAgentSessionOwnerProof } from '../../../runtime/agent-session/ownership/agent-session-owner-proof'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -83,28 +85,77 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
 
     const { projectIdentity: _work, ...legacySystem } = work!
     const { projectIdentity: _personal, ...legacyManaged } = own!
-    const adopt = (recipe: typeof legacySystem, location = chat.location) =>
+    const adopt = (recipe: NonNullable<typeof own>, location = chat.location) =>
       withAcquiredAgentSessionAccount({ ...chat, location }, { generation: 'legacy', recipe })
     roles.work.email = 'replacement@example.test'
     await configure(workRoot)
     await expect(routes.recipe(personal, adopt(legacySystem, personal))).rejects.toThrow(
       'could not match'
     )
-    await expect(routes.recipe(chat.location, adopt(legacyManaged))).resolves.toEqual(own)
-    await expect(
-      routes.recipe(chat.location, adopt({ ...legacyManaged, home: personalRepo }))
-    ).rejects.toThrow('could not match')
-
-    await expect(
-      routes.recipe(
-        personal,
-        adopt({ ...legacySystem, route: 'system', configDir: personalRepo }, personal)
+    // v1.4.304 stored SHA-256 of the normalized email and organization UUID.
+    const original = '94add50c7799fca3e5cd7ff91d262d1d4b155bf3d23f907862af7d9fde88fe8b'
+    const bound = adopt({ ...legacyManaged, projectIdentity: original })
+    const unbound = adopt(legacyManaged)
+    const keep = (record: typeof chat, verifiedProjectIdentity: string) =>
+      applyAgentSessionOwnerProof(
+        {
+          ...record,
+          lease: { ...record.lease, claimStatus: 'reserved', handoffStage: 'new-owner-proving' },
+          launchedAccount: {
+            fence: record.lease.runtimeFence,
+            route: 'managed',
+            accountId: 'my-managed-account',
+            accountHome: { variable: 'CLAUDE_CONFIG_DIR', path: signInHome }
+          }
+        },
+        {
+          sessionId: record.sessionId,
+          fence: record.lease.runtimeFence,
+          now: 31000,
+          launchAccount: {
+            kind: 'kept',
+            verifiedProjectIdentity,
+            accountAcquisitionGeneration: 'second'
+          }
+        },
+        30000
       )
+    await expect(routes.recipe(chat.location, bound)).resolves.toEqual(own)
+    await expect(routes.recipe(chat.location, keep(bound, original))).resolves.toEqual(own)
+    await expect(
+      routes.recipe(chat.location, adopt({ ...own!, home: personalRepo }))
     ).rejects.toThrow('could not match')
     settings.claudeManagedAccounts.push({ ...settings.claudeManagedAccounts[0], id: 'duplicate' })
-    await expect(routes.recipe(chat.location, adopt(legacyManaged))).rejects.toThrow('one local')
-    await expect(routes.check(own)).rejects.toThrow('one local')
+    await expect(routes.recipe(chat.location, bound)).rejects.toThrow('one local')
     settings.claudeManagedAccounts.pop()
+
+    for (const organizationUuid of [null, 'replacement']) {
+      const accounts = settings.claudeManagedAccounts
+      resolveObservedClaudeFolderSummary(
+        accounts[0],
+        signInHome,
+        {
+          email: roles.personal.email,
+          organizationUuid,
+          organizationName: null
+        },
+        {
+          accounts,
+          names: undefined,
+          saveSettings: (patch) => Object.assign(settings, patch),
+          findAccount: (id) => settings.claudeManagedAccounts.find((account) => account.id === id),
+          evictCache: () => {}
+        }
+      )
+      expect(settings.claudeManagedAccounts[0].organizationUuid).toBe(organizationUuid)
+    }
+    roles.personal.orgId = 'replacement'
+    await configure(workRoot)
+    const replacement = await routes.recipe(personal)
+    await expect(routes.recipe(chat.location, bound)).rejects.toThrow('one local')
+    await expect(routes.recipe(chat.location, unbound)).rejects.toThrow('could not match')
+    expect(() => keep(unbound, replacement!.projectIdentity!)).toThrow('retained Claude')
+    expect(() => keep(bound, replacement!.projectIdentity!)).toThrow('retained Claude')
 
     const acquired = withAcquiredAgentSessionAccount(chat, { generation: 'first', recipe: work! })
     const lease = {

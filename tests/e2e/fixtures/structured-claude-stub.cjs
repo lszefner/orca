@@ -53,6 +53,7 @@ const initializeResponse = {
     ? {
         email: `${workspaceProfile}@example.test`,
         organization: workspaceProfile,
+        tokenSource: 'claude.ai',
         apiProvider: 'firstParty'
       }
     : {},
@@ -398,7 +399,12 @@ process.stdin.on('data', (chunk) => {
       response: {
         subtype: 'success',
         request_id: frame.request_id,
-        response: subtype === 'initialize' ? initializeResponse : {}
+        response:
+          subtype === 'initialize'
+            ? initializeResponse
+            : workspaceProfile && subtype === 'get_settings'
+              ? { effective: {} }
+              : {}
       }
     })
     if (subtype === 'initialize' && !initSent) {

@@ -26,6 +26,11 @@ import {
   protectsClaudeProject
 } from '../../../claude-accounts/profiles/routing/claude-project-accounts'
 import { claudeManagedSettingsFile } from '../../configuration/claude-managed-settings-file'
+import { claudeUsesExternalAuth } from '../startup/claude-external-auth'
+import type { ClaudeSession } from '../claude-structured-session-state'
+import type { ClaudeInitializeFacts } from '../startup/claude-structured-session-startup'
+import { readClaudeStructuredSessionSettings } from './claude-structured-session-acquisition-options'
+import type { ClaudeStreamJsonConnection } from '../../claude-stream-json-connection'
 import type { ClaudeStructuredLaunch } from './claude-structured-launch-resolution'
 
 const overridingEnv = new Set<string>([
@@ -48,11 +53,20 @@ const overridingEnv = new Set<string>([
 ])
 
 const settings = lazyZodSchema(() =>
-  z.object({
-    apiKeyHelper: z.unknown().optional(),
-    env: z.record(z.string(), z.unknown()).optional()
-  })
+  z
+    .object({
+      apiKeyHelper: z.unknown().optional(),
+      env: z.record(z.string(), z.unknown()).optional()
+    })
+    .refine(
+      ({ apiKeyHelper, env }) =>
+        !apiKeyHelper &&
+        (!env ||
+          (!hasOverride(env) &&
+            !Object.keys(env).some((key) => key.toUpperCase() === 'CLAUDE_CONFIG_DIR')))
+    )
 )
+const effectiveSettings = lazyZodSchema(() => z.object({ effective: settings }))
 const status = lazyZodSchema(() =>
   z.object({
     loggedIn: z.literal(true),
@@ -70,8 +84,8 @@ const initialize = lazyZodSchema(() =>
       apiProvider: z.literal('firstParty'),
       email: z.string(),
       organization: z.string(),
-      tokenSource: z.string().optional(),
-      apiKeySource: z.string().optional()
+      tokenSource: z.literal('claude.ai'),
+      apiKeySource: z.literal('none').optional()
     })
   })
 )
@@ -106,14 +120,7 @@ async function assertSubscriptionSettings(
       if (text === null) {
         return
       }
-      const config = settings.safeParse(JSON.parse(text))
-      if (
-        !config.success ||
-        config.data.apiKeyHelper ||
-        (config.data.env &&
-          (hasOverride(config.data.env) ||
-            Object.keys(config.data.env).some((key) => key.toUpperCase() === 'CLAUDE_CONFIG_DIR')))
-      ) {
+      if (!settings.safeParse(JSON.parse(text)).success) {
         throw new Error('Conflicting Claude settings.')
       }
     })
@@ -123,7 +130,10 @@ async function assertSubscriptionSettings(
 export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): Promise<
   | {
       verify(prompt: string | null): Promise<void>
-      assertInitialization(result: unknown): void
+      assertInitialization(
+        facts: ClaudeInitializeFacts,
+        connection: ClaudeStreamJsonConnection
+      ): Promise<void>
     }
   | undefined
 > {
@@ -200,15 +210,18 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
         throw new Error('The Claude account changed. Restore the original sign-in for this chat.')
       }
     },
-    assertInitialization(result) {
-      const account = initialize.safeParse(result).data?.account
+    async assertInitialization(facts, connection) {
+      const account = initialize.safeParse(facts.initialization).data?.account
       if (
+        claudeUsesExternalAuth(facts) ||
         !account ||
-        account.tokenSource === 'none' ||
-        (account.apiKeySource && account.apiKeySource !== 'none') ||
         claudeProjectIdentity(account.email, account.organization) !== expected
       ) {
         throw new Error('Claude initialized under a different or unverifiable project account.')
+      }
+      const settings = await readClaudeStructuredSessionSettings(connection, facts.requestTimeoutMs)
+      if (claudeUsesExternalAuth({ settings }) || !effectiveSettings.safeParse(settings).success) {
+        throw new Error('Claude could not verify the effective project account settings.')
       }
       initialized = true
     }
@@ -251,12 +264,11 @@ export async function claudeProjectLaunch(record: AgentSessionRecord, keptHome?:
 }
 
 export function prepareClaudeProjectDispatch(
-  {
-    verifyProjectAccount: verify
-  }: { verifyProjectAccount?: (prompt: string | null) => Promise<void> },
+  session: ClaudeSession,
   content: readonly unknown[],
   before?: () => Promise<{ steers: boolean }>
 ) {
+  const { verifyProjectAccount: verify, accountRecipe } = session.initialization
   if (!verify) {
     return before
   }
@@ -264,6 +276,9 @@ export function prepareClaudeProjectDispatch(
     const result = await before?.()
     try {
       await verify(claudeDispatchPrompt(content))
+      if (accountRecipe?.projectIdentity && session.usesExternalAuth) {
+        throw new Error('Claude reported external authentication for this project account.')
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Claude account verification failed.'
       throw new ClaudeDispatchContentError(

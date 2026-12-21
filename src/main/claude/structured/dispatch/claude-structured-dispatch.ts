@@ -197,7 +197,7 @@ export async function dispatchClaudeTurn(
     const active = turn?.openTurnHasInputWork ? turn.currentTurnId : null
     dispatchInput.assertLiveInputTurn(input.liveTurnId, active)
   }
-  const beforeDispatch = prepareClaudeProjectDispatch(session.initialization, content, prepare)
+  const beforeDispatch = prepareClaudeProjectDispatch(session, content, prepare)
   const pending = { replay: beforeDispatch ? undefined : arm() }
   const authorize = beforeDispatch
     ? async () => {

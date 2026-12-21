@@ -130,18 +130,14 @@ export function applyAgentSessionOwnerProof(
   // Read before proveAgentSessionOwner flips claimStatus to live on the new fence.
   const priorReceipt = launchAccount.kind === 'kept' ? acquiredAgentSessionAccount(record) : null
   const launchedAccount = launchedAgentSessionAccount(record, args)
-  if (launchAccount.kind === 'kept' && launchAccount.verifiedProjectIdentity) {
-    if (
-      !priorReceipt ||
-      !launchedAccount ||
-      (priorReceipt.recipe.route === 'system' && !priorReceipt.recipe.projectIdentity) ||
+  if (
+    launchAccount.kind === 'kept' &&
+    launchAccount.verifiedProjectIdentity &&
+    (!launchedAccount ||
       !launchAccount.accountAcquisitionGeneration ||
-      (priorReceipt.recipe.projectIdentity &&
-        priorReceipt.recipe.projectIdentity !== launchAccount.verifiedProjectIdentity)
-    ) {
-      throw new Error('Orca lost the retained Claude account receipt.')
-    }
-    priorReceipt.recipe.projectIdentity = launchAccount.verifiedProjectIdentity
+      priorReceipt?.recipe.projectIdentity !== launchAccount.verifiedProjectIdentity)
+  ) {
+    throw new Error('Orca lost the retained Claude account receipt.')
   }
   const accountAcquisition =
     launchAccount.kind === 'kept'

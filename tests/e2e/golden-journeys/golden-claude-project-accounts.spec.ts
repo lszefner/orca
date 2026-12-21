@@ -8,7 +8,7 @@ import { quotePosixShell } from '../../../src/shared/shell/launch/shell-argument
 
 test.skip(process.platform === 'win32', 'The Claude account smoke uses the POSIX CLI shim')
 
-test('Claude keeps a legacy queued retry and routes fresh chats and workers by project', async ({
+test('Claude keeps a bound queued retry and routes fresh chats and workers by project', async ({
   orcaPage: page,
   electronApp,
   seededRepoPath
@@ -145,6 +145,14 @@ test('Claude keeps a legacy queued retry and routes fresh chats and workers by p
       .split('\n')
       .map((line) => JSON.parse(line))
 
+  writeFileSync(
+    join(dataRoot, 'claude-project-accounts.json'),
+    JSON.stringify({
+      root: seededRepoPath,
+      work: { source: 'system', email: 'work@example.test', orgId: 'work' },
+      personal: { source: 'managed', email: 'personal@example.test', orgId: 'personal' }
+    })
+  )
   await selectDesktopAccount('personal')
   await activate(personal!)
   await start()
@@ -185,15 +193,7 @@ test('Claude keeps a legacy queued retry and routes fresh chats and workers by p
     )
     .toBe('released')
   await selectDesktopAccount(null)
-  await page.screenshot({ path: testInfo.outputPath('claude-before-policy.png') })
-  writeFileSync(
-    join(dataRoot, 'claude-project-accounts.json'),
-    JSON.stringify({
-      root: seededRepoPath,
-      work: { source: 'system', email: 'work@example.test', orgId: 'work' },
-      personal: { source: 'managed', email: 'personal@example.test', orgId: 'personal' }
-    })
-  )
+  await page.screenshot({ path: testInfo.outputPath('claude-before-retry.png') })
   const settingsDir = join(personalProject, '.claude')
   mkdirSync(settingsDir)
   const override = join(settingsDir, 'settings.json')

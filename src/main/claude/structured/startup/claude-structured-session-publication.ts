@@ -57,8 +57,8 @@ export function claudeSessionInitialization(input: {
         launchSendsCustomAuthHeader,
         emit: input.emit,
         requestTimeoutMs: input.requestTimeoutMs
-      }).then((result) => {
-        launch.projectProof?.assertInitialization(result.initialization)
+      }).then(async (result) => {
+        await launch.projectProof?.assertInitialization(result, connection)
         return result
       })
     : undefined

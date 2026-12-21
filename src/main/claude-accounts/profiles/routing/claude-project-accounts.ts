@@ -48,8 +48,8 @@ export function claudeProjectIdentity(email?: string | null, orgId?: string | nu
     .digest('hex')
 }
 
-function managedIdentity(account: ClaudeManagedAccount | undefined): string | undefined {
-  if (account && account.managedAuthRuntime !== 'wsl') {
+function managedIdentity(account: ClaudeManagedAccount): string | undefined {
+  if (account.managedAuthRuntime !== 'wsl') {
     return claudeProjectIdentity(account.email, account.organizationUuid)
   }
   return undefined
@@ -211,20 +211,7 @@ export class ClaudeProjectAccounts {
       return undefined
     }
     if (prior?.providerHandleChain.length || previous) {
-      const { work, personal } = config
-      if (previous?.route === 'managed') {
-        const identity = managedIdentity(this.router.savedAccount(previous.accountId))
-        if (
-          identity &&
-          [work, personal].some(
-            ({ source, email, orgId }) =>
-              source === 'managed' && claudeProjectIdentity(email, orgId) === identity
-          )
-        ) {
-          return this.managed(identity, previous)
-        }
-      }
-      // A legacy system home has no historical account ID and can be reused by another login.
+      // Both system and managed homes can change subscriptions without changing their path or ID.
       throw new Error(
         'Orca could not match this chat’s previous Claude account to a configured subscription.'
       )
