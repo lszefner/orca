@@ -1,12 +1,22 @@
 import {
   parseWorktreeHostIdentity,
+  getWorktreeHostIdentity,
+  getWorktreeIdFromHostIdentity,
   getExecutionHostIdFromWorktreeHostIdentity
 } from '../../../../../shared/worktree/host-qualified-identity'
 import type { TabGroupLayoutNode } from '../../../../../shared/workspace-layout/tab-groups/tab-types'
-import { replaceLeaf } from '../../../../../shared/workspace-layout/tab-groups/tab-group-layout-tree'
-import { collectTabGroupLayoutGroupIds } from '../../../../../shared/workspace-layout/tab-groups/tab-group-moves'
+import {
+  removeGroupLayoutLeaf,
+  replaceLeaf
+} from '../../../../../shared/workspace-layout/tab-groups/tab-group-layout-tree'
+import type { ProjectPaneOwner } from './project-panes'
+import { worktreeOwnerIdentity } from '@/lib/workspace/ownership/workspace-catalog-owner-index'
+import { getRepoIdFromWorktreeId } from '../../../../../shared/worktree/id'
+import { parseWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
 
-export type PaneLayout = TabGroupLayoutNode
+export type PaneLayout = TabGroupLayoutNode & { ownerKey?: string }
+type PaneLeaf = Extract<PaneLayout, { type: 'leaf' }>
+type Keep = (key: string, ownerKey?: string) => boolean
 export type ProjectPanes = { tree: PaneLayout; focused: string }
 
 const storageKey = 'orca.project-panes.v1'
@@ -16,6 +26,7 @@ export function readProjectPanes(): ProjectPanes | null {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null')
     const seen = new Set<string>()
+    let foundFocus = false
     function valid(node: PaneLayout, depth = 0): boolean {
       if (depth > 32) {
         return false
@@ -25,9 +36,25 @@ export function readProjectPanes(): ProjectPanes | null {
         typeof node.groupId === 'string' &&
         parseWorktreeHostIdentity(node.groupId) &&
         getExecutionHostIdFromWorktreeHostIdentity(node.groupId) &&
-        !seen.has(node.groupId)
+        (node.ownerKey === undefined || typeof node.ownerKey === 'string')
       ) {
-        seen.add(node.groupId)
+        const id = getWorktreeIdFromHostIdentity(node.groupId)
+        if (!id || seen.has(id)) {
+          return false
+        }
+        seen.add(id)
+        foundFocus ||= saved.focused === node.groupId
+        // Legacy remote slots lack transport proof. Only migrate plain local Git leaves.
+        if (
+          node.ownerKey === undefined &&
+          getExecutionHostIdFromWorktreeHostIdentity(node.groupId) === 'local' &&
+          parseWorkspaceKey(id)?.type !== 'folder'
+        ) {
+          node.ownerKey = worktreeOwnerIdentity({
+            repoId: getRepoIdFromWorktreeId(id),
+            hostId: 'local'
+          })
+        }
         return true
       }
       return (
@@ -39,7 +66,7 @@ export function readProjectPanes(): ProjectPanes | null {
         valid(node.second, depth + 1)
       )
     }
-    return valid(saved?.tree) && seen.has(saved.focused) ? saved : null
+    return valid(saved?.tree) && foundFocus ? saved : null
   } catch {
     return null
   }
@@ -57,9 +84,9 @@ export function saveProjectPanes(panes: ProjectPanes | null): void {
   }
 }
 
-function prune(node: PaneLayout, keep: (id: string) => boolean): PaneLayout | null {
+function prune(node: PaneLayout, keep: Keep): PaneLayout | null {
   if (node.type === 'leaf') {
-    return keep(node.groupId) ? node : null
+    return keep(node.groupId, node.ownerKey) ? node : null
   }
   const first = prune(node.first, keep)
   const second = prune(node.second, keep)
@@ -69,30 +96,81 @@ function prune(node: PaneLayout, keep: (id: string) => boolean): PaneLayout | nu
   return first === node.first && second === node.second ? node : { ...node, first, second }
 }
 
+function leaf(owner: ProjectPaneOwner): PaneLeaf {
+  return { type: 'leaf', groupId: getWorktreeHostIdentity(owner), ownerKey: owner.ownerKey }
+}
+
+function workspaceLeaf(node: PaneLayout, id: string): PaneLeaf | undefined {
+  return node.type === 'leaf'
+    ? getWorktreeIdFromHostIdentity(node.groupId) === id
+      ? node
+      : undefined
+    : (workspaceLeaf(node.first, id) ?? workspaceLeaf(node.second, id))
+}
+
+export function splitProjectPane(
+  panes: ProjectPanes | null,
+  source: ProjectPaneOwner,
+  target: ProjectPaneOwner,
+  { direction, position, ratio }: NonNullable<ReturnType<typeof landingPlacement>>
+): ProjectPanes {
+  const a = leaf(source)
+  const b = leaf(target)
+  const branch: PaneLayout = {
+    type: 'split',
+    direction,
+    ratio,
+    first: position === 'first' ? b : a,
+    second: position === 'first' ? a : b
+  }
+  // An explicit choice supersedes any hidden copy of the same workspace.
+  const prior = panes && workspaceLeaf(panes.tree, target.id)
+  const tree = prior && panes ? removeGroupLayoutLeaf(panes.tree, prior.groupId) : panes?.tree
+  const slot = tree && workspaceLeaf(tree, source.id)
+  return {
+    tree: tree && slot ? replaceLeaf(tree, slot.groupId, branch) : branch,
+    focused: b.groupId
+  }
+}
+
 export function selectProjectPane(
   panes: ProjectPanes,
-  active: string,
-  keep: (id: string) => boolean
+  owner: ProjectPaneOwner,
+  keep: Keep
 ): ProjectPanes | null {
-  const next =
-    panes.focused !== active && !collectTabGroupLayoutGroupIds(panes.tree).has(active)
-      ? replaceLeaf(panes.tree, panes.focused, { type: 'leaf', groupId: active })
-      : panes.tree
-  const tree = prune(next, keep)
+  const active = leaf(owner)
+  const slot = workspaceLeaf(panes.tree, owner.id)
+  if (slot && (slot.groupId !== active.groupId || slot.ownerKey !== active.ownerKey)) {
+    return panes
+  }
+  const tree = prune(slot ? panes.tree : replaceLeaf(panes.tree, panes.focused, active), keep)
   if (tree?.type !== 'split') {
     return null
   }
-  return tree === panes.tree && panes.focused === active ? panes : { tree, focused: active }
+  return tree === panes.tree && panes.focused === active.groupId
+    ? panes
+    : { tree, focused: active.groupId }
+}
+
+export function projectVisiblePanes(
+  panes: ProjectPanes,
+  active: ProjectPaneOwner,
+  visible: Keep
+): ProjectPanes | null {
+  const tree = prune(panes.tree, visible)
+  return tree?.type === 'split' && workspaceLeaf(tree, active.id)
+    ? { tree, focused: panes.focused }
+    : null
 }
 
 export function retainedSplitPath(
   tree: PaneLayout,
   path: string[],
-  visible: (key: string) => boolean
+  visible: Keep
 ): string[] | null {
   function hasVisible(node: PaneLayout): boolean {
     return node.type === 'leaf'
-      ? visible(node.groupId)
+      ? visible(node.groupId, node.ownerKey)
       : hasVisible(node.first) || hasVisible(node.second)
   }
 

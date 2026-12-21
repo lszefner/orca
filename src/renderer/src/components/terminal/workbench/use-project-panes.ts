@@ -31,15 +31,15 @@ import {
 } from '../../../../../shared/workspace/identity/workspace-scope'
 import { isWorktreeRetiredByRemoval } from '../../../../../shared/worktree/removal/removal-visibility'
 import {
-  buildSplitNode,
   findClosedGroupSuccessorId,
   removeGroupLayoutLeaf,
-  replaceLeaf,
   updateSplitRatio
 } from '../../../../../shared/workspace-layout/tab-groups/tab-group-layout-tree'
 import { collectTabGroupLayoutGroupIds } from '../../../../../shared/workspace-layout/tab-groups/tab-group-moves'
 import {
   landingPlacement,
+  splitProjectPane,
+  projectVisiblePanes,
   readProjectPanes,
   retainedSplitPath,
   saveProjectPanes,
@@ -138,9 +138,13 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
     controller.startupWorktreeRefreshCompleted &&
     controller.activeView === 'terminal' &&
     CSS.supports('position-anchor', '--project')
-  const retainWorktree = useRetainProjectWorktree(Boolean(enabled && stored), repos)
+  const retainWorktree: (
+    id: string,
+    host: NonNullable<ProjectPaneOwner['hostId']>,
+    ownerKey?: string
+  ) => boolean = useRetainProjectWorktree(Boolean(enabled && stored), repos)
   // Pending hosts and host twins keep their saved slots without projecting a surface.
-  function retain(key: string): boolean {
+  function retain(key: string, ownerKey?: string): boolean {
     if (byKey.has(key)) {
       return true
     }
@@ -158,16 +162,22 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
       const catalog = target && folderCatalogs[getRuntimeTargetHostId(target)]
       return !catalog || !isHostCatalogIdentityCurrent({ removedRuntimeEnvironmentIds }, catalog)
     }
-    return retainWorktree(id, host)
+    return retainWorktree(id, host, ownerKey)
   }
-  const next =
-    enabled && stored ? selectProjectPane(stored, getWorktreeHostIdentity(active), retain) : null
+  const next = enabled && stored ? selectProjectPane(stored, active, retain) : null
   if (enabled && next !== stored) {
     setStored(next)
   }
+  const matches = useCallback(
+    (key: string, ownerKey?: string) => {
+      const owner = byKey.get(key)
+      return !!owner && owner.ownerKey === ownerKey
+    },
+    [byKey]
+  )
   const panes = useMemo(
-    () => next && selectProjectPane(next, next.focused, (key) => byKey.has(key)),
-    [next, byKey]
+    () => (next && active ? projectVisiblePanes(next, active, matches) : null),
+    [next, active, matches]
   )
   useLayoutEffect(() => {
     if (enabled) {
@@ -209,8 +219,6 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
     ) {
       return
     }
-    const sourceKey = getWorktreeHostIdentity(source)
-    const focused = getWorktreeHostIdentity(target)
     if (!activate(target)) {
       return
     }
@@ -220,11 +228,7 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
     if (visible.has(targetId)) {
       return
     }
-    const branch = {
-      ...buildSplitNode(sourceKey, focused, placement.direction, placement.position),
-      ratio: placement.ratio
-    }
-    setStored({ tree: next ? replaceLeaf(next.tree, sourceKey, branch) : branch, focused })
+    setStored(splitProjectPane(next, source, target, placement))
   }
 
   function openLanding(worktreeId: string, groupId: string, targetId: string): void {
@@ -279,7 +283,7 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
       if (!current) {
         return null
       }
-      const retained = retainedSplitPath(current.tree, path, (key) => byKey.has(key))
+      const retained = retainedSplitPath(current.tree, path, matches)
       return retained
         ? { ...current, tree: updateSplitRatio(current.tree, retained, ratio) }
         : current
