@@ -1,3 +1,4 @@
+import { prepareClaudeProjectDispatch } from '../launch/claude-project-account-proof'
 import * as dispatchInput from '../../../native-chat/agent-session-wire/providers/structured-agent-session-dispatch-input'
 import { withClaudeMcpAppContext } from '../mcp-apps/claude-mcp-apps'
 import { peekMcpAppModelContext } from '../../../native-chat/mcp-apps/mcp-app-model-context'
@@ -16,8 +17,16 @@ import type { AgentSessionDispatchOutcome } from '../../../native-chat/agent-ses
 import type { ClaudeDispatchWaiter } from '../claude-structured-dispatch-state'
 import type { ClaudeSession } from '../claude-structured-session-state'
 import type { ClaudeLateDispatchSettlement } from '../turns/claude-replay-turn-resolution'
-import * as prompt from './claude-structured-dispatch-content'
-import { claudeDispatchRejection } from './claude-structured-dispatch-content'
+import {
+  claudeWriteFailureRejection,
+  claudeDispatchContentKey,
+  claudeDispatchContentRejection,
+  claudeDispatchInvokesSlashCommand,
+  claudeDispatchRenamesSession,
+  claudeDispatchMessageContent,
+  claudeDispatchRejection,
+  rejectClaudeBuiltinReset
+} from './claude-structured-dispatch-content'
 import { withClaudeMcpSkill } from '../mcp-skills/claude-mcp-skill-session'
 import { claudeNextJoinsCompactedRequest } from '../../cli-capabilities/claude-hook-event-versions'
 import { dispatchWriteOutcomeUnknownReason } from '../../../native-chat/agent-session-journal/projection/journal-dispatch-doubt-reasons'
@@ -27,7 +36,6 @@ import {
   providerDiagnostic,
   type SubmissionRejectionFact
 } from '../../../../shared/agent-session/failures/agent-session-failure'
-import type { AgentJournalDispatchRejection } from '../../../../shared/agent-session/failures/agent-session-failure-words'
 import {
   claudeUnwrittenUserMessageError,
   claudeUserMessageWasProvablyUnwritten
@@ -116,25 +124,20 @@ export function retireClaudeDispatchWaiters(session: ClaudeSession): void {
   }
 }
 
-function claudeWriteFailureRejection(error: unknown): AgentJournalDispatchRejection {
-  console.warn('[claude-dispatch] message could not be handed to Claude:', error)
-  return claudeDispatchRejection(agentSessionFailureFact('writeFailed'))
-}
-
 export async function dispatchClaudeTurn(
   session: ClaudeSession,
   input: Partial<dispatchInput.StructuredAgentSessionDispatchInput> & {
     body: AgentJournalMessageItem
     sentUuid?: string
   },
-  beforeDispatch?: () => Promise<{ steers: boolean }>
+  prepare?: () => Promise<{ steers: boolean }>
 ): Promise<AgentSessionDispatchOutcome> {
   let content: unknown[]
   try {
-    content = await prompt.claudeDispatchMessageContent(input.body)
-    prompt.rejectClaudeBuiltinReset(content, session.commands)
+    content = await claudeDispatchMessageContent(input.body)
+    rejectClaudeBuiltinReset(content, session.commands)
   } catch (error) {
-    return { state: 'rejected', ...prompt.claudeDispatchContentRejection(error) }
+    return { state: 'rejected', ...claudeDispatchContentRejection(error) }
   }
   let clientComposed = false
   try {
@@ -145,16 +148,13 @@ export async function dispatchClaudeTurn(
     if (isAbortSignalReason(input.signal, error)) {
       throw error
     }
-    return { state: 'rejected', ...prompt.claudeDispatchContentRejection(error) }
+    return { state: 'rejected', ...claudeDispatchContentRejection(error) }
   }
   if (session.dispatchWaiters.length >= MAX_ACTIVE_DISPATCH_WAITERS) {
-    return {
-      state: 'rejected',
-      ...claudeDispatchRejection(agentSessionFailureFact('queueFull'))
-    }
+    return { state: 'rejected', ...claudeDispatchRejection(agentSessionFailureFact('queueFull')) }
   }
   // Classify the mapped trailing prompt so command detection matches what Claude receives.
-  const acceptsResult = prompt.claudeDispatchInvokesSlashCommand(content)
+  const acceptsResult = claudeDispatchInvokesSlashCommand(content)
   // A command keeps its own words; the apps' context waits for the next prompt, as it does for a
   // send that never reached Claude.
   const appContext = acceptsResult ? null : peekMcpAppModelContext(input.sessionId)
@@ -167,7 +167,7 @@ export async function dispatchClaudeTurn(
           agentJournalSubmissionKey(input.clientMessageId)
         )
       : randomUUID())
-  const renamesSession = prompt.claudeDispatchRenamesSession(content)
+  const renamesSession = claudeDispatchRenamesSession(content)
   const arm = () => {
     session.historyCatchUp?.abort()
     ++session.dispatchSequence
@@ -175,7 +175,7 @@ export async function dispatchClaudeTurn(
       session,
       acceptsResult,
       sentUuid,
-      prompt.claudeDispatchContentKey(content),
+      claudeDispatchContentKey(content),
       input.clientMessageId ?? null,
       input.requestedAt ?? null
     )
@@ -197,12 +197,12 @@ export async function dispatchClaudeTurn(
     const active = turn?.openTurnHasInputWork ? turn.currentTurnId : null
     dispatchInput.assertLiveInputTurn(input.liveTurnId, active)
   }
-  const prepare = prompt.prepareDispatch(session.initialization, content, beforeDispatch)
-  const pending = { replay: prepare ? undefined : arm() }
-  const authorize = prepare
+  const beforeDispatch = prepareClaudeProjectDispatch(session.initialization, content, prepare)
+  const pending = { replay: beforeDispatch ? undefined : arm() }
+  const authorize = beforeDispatch
     ? async () => {
         checkTarget()
-        const { steers } = await prepare()
+        const { steers } = await beforeDispatch()
         input.signal?.throwIfAborted()
         await admission.admitStructuredAgentSessionInput(input.admitFreshInput, () => {
           if (session.dispatchWaiters.length >= MAX_ACTIVE_DISPATCH_WAITERS) {
@@ -230,9 +230,6 @@ export async function dispatchClaudeTurn(
   } catch (error) {
     const replay = pending.replay
     if (!replay) {
-      if (error instanceof prompt.ClaudeDispatchContentError) {
-        return { state: 'rejected', ...prompt.claudeDispatchContentRejection(error) }
-      }
       // Preserve pre-dispatch aborts for the host's Stop settlement.
       if (
         error instanceof AgentSessionPreDispatchError ||

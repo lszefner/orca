@@ -9,7 +9,7 @@ import {
   acquiredAccountAcrossLease,
   withAcquiredAgentSessionAccount
 } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
-import { ClaudeProjectAccounts } from './claude-project-accounts'
+import { ClaudeProjectAccounts, protectsClaudeProject } from './claude-project-accounts'
 import { ClaudeProfileRouter } from './claude-profile-router'
 
 it('binds a linked worktree by the registered root and keeps its verified account after a restart', async () => {
@@ -85,7 +85,11 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
     const { projectIdentity: _personal, ...legacyManaged } = own!
     const adopt = (recipe: typeof legacySystem, location = chat.location) =>
       withAcquiredAgentSessionAccount({ ...chat, location }, { generation: 'legacy', recipe })
-    await expect(routes.recipe(personal, adopt(legacySystem, personal))).resolves.toEqual(work)
+    roles.work.email = 'replacement@example.test'
+    await configure(workRoot)
+    await expect(routes.recipe(personal, adopt(legacySystem, personal))).rejects.toThrow(
+      'could not match'
+    )
     await expect(routes.recipe(chat.location, adopt(legacyManaged))).resolves.toEqual(own)
     await expect(
       routes.recipe(chat.location, adopt({ ...legacyManaged, home: personalRepo }))
@@ -115,7 +119,16 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
       acquiredAccount: acquiredAccountAcrossLease(acquired, lease)
     }
     await expect(routes.recipe(chat.location, { ...acquired, lease })).rejects.toThrow('receipt')
+    const stale = { ...adopt(legacyManaged), lease }
+    await expect(routes.recipe(chat.location, stale)).rejects.toThrow('receipt')
     await rm(join(temp, 'claude-project-accounts.json'))
+    await expect(routes.recipe(chat.location, stale)).resolves.toBeUndefined()
+    await expect(protectsClaudeProject(stale)).resolves.toBe(false)
+    await expect(routes.recipe(chat.location, { ...acquired, lease })).rejects.toThrow('receipt')
+    await expect(protectsClaudeProject({ ...acquired, lease })).resolves.toBe(true)
+    await expect(routes.recipe(chat.location, { ...stale, acquiredAccount: {} })).rejects.toThrow(
+      'receipt'
+    )
     await expect(routes.recipe(chat.location)).resolves.toBeUndefined()
     await expect(routes.recipe(chat.location, reopened)).resolves.toEqual(work)
     settings.activeClaudeManagedAccountId = 'my-managed-account'

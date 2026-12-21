@@ -31,6 +31,7 @@ import { isClaudeNoLoginStartFailure } from './claude-structured-init-proof'
 import { claudeLaunchExternalAuth, claudeUsesExternalAuth } from './claude-external-auth'
 
 export function claudeSessionInitialization(input: {
+  sessionId?: string
   launch: ClaudeStructuredLaunch & Pick<ClaudeAcquisitionLaunch, 'projectProof'>
   proof: ClaudeSession['initialization']['proof']
   contextActivity: number
@@ -44,17 +45,21 @@ export function claudeSessionInitialization(input: {
   const { launch, proof, contextActivity, onLateRefusal, startup, naming, connection } = input
   const launchExternalAuth = claudeLaunchExternalAuth(launch.env)
   const launchSendsCustomAuthHeader = launchExternalAuth.customAuthHeader === true
-  const facts = naming
+  const eager = naming || launch.projectProof
+  const facts = eager
     ? readClaudeStartupFacts({
         connection,
         initProof: proof,
-        sessionId: naming.chat,
+        sessionId: naming?.chat ?? input.sessionId ?? launch.providerSessionId,
         providerSessionId: launch.providerSessionId,
         resumesTranscript: launch.resumesTranscript,
         account: launch.account,
         launchSendsCustomAuthHeader,
         emit: input.emit,
         requestTimeoutMs: input.requestTimeoutMs
+      }).then((result) => {
+        launch.projectProof?.assertInitialization(result.initialization)
+        return result
       })
     : undefined
   void facts
@@ -138,6 +143,7 @@ export function createClaudeSessionPublication(input: {
       : undefined
   const initialization = claudeSessionInitialization({
     ...input.initialization,
+    sessionId: input.request.identity.sessionId,
     launch: input.launch,
     connection: input.connection,
     requestTimeoutMs: input.deps.requestTimeoutMs

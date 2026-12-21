@@ -134,6 +134,7 @@ export function applyAgentSessionOwnerProof(
     if (
       !priorReceipt ||
       !launchedAccount ||
+      (priorReceipt.recipe.route === 'system' && !priorReceipt.recipe.projectIdentity) ||
       !launchAccount.accountAcquisitionGeneration ||
       (priorReceipt.recipe.projectIdentity &&
         priorReceipt.recipe.projectIdentity !== launchAccount.verifiedProjectIdentity)

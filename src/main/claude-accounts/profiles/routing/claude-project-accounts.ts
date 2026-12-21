@@ -1,3 +1,4 @@
+import type { ClaudeNamingInputs } from '../../../claude/conversation-naming/claude-naming-invocation'
 import { getClaudeProjectAccounts } from './claude-profile-installed-router'
 import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
@@ -6,6 +7,7 @@ import { z } from 'zod'
 import type { ClaudeManagedAccount } from '../../../../shared/agent-accounts/managed-account-types'
 import {
   acquiredAgentSessionAccount,
+  staleUnboundClaudeAccount,
   type ClaudeAccountRecipe
 } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
 import type {
@@ -193,14 +195,18 @@ export class ClaudeProjectAccounts {
       return undefined
     }
     const previous = prior && acquiredAgentSessionAccount(prior, location.executionHostId)?.recipe
-    if (prior?.acquiredAccount !== undefined && !previous) {
-      throw new Error('Orca could not match this chat’s Claude account receipt.')
-    }
     if (previous?.projectIdentity) {
       await this.check(previous)
       return previous
     }
     const config = await this.readPolicy()
+    if (
+      prior?.acquiredAccount !== undefined &&
+      !previous &&
+      (config || !staleUnboundClaudeAccount(prior))
+    ) {
+      throw new Error('Orca could not match this chat’s Claude account receipt.')
+    }
     if (!config) {
       return undefined
     }
@@ -217,19 +223,8 @@ export class ClaudeProjectAccounts {
         ) {
           return this.managed(identity, previous)
         }
-      } else if (
-        previous?.route === 'system' &&
-        previous.configDir === null &&
-        previous.home === resolveClaudeDefaultHome(this.router.userHome)
-      ) {
-        const original = [work, personal].find(({ source }) => source === 'system')
-        if (original) {
-          return {
-            ...previous,
-            projectIdentity: claudeProjectIdentity(original.email, original.orgId)
-          }
-        }
       }
+      // A legacy system home has no historical account ID and can be reused by another login.
       throw new Error(
         'Orca could not match this chat’s previous Claude account to a configured subscription.'
       )
@@ -271,7 +266,35 @@ export async function protectsClaudeProject(record: AgentSessionRecord): Promise
   const receipt = acquiredAgentSessionAccount(record, 'local')
   return Boolean(
     receipt?.recipe.projectIdentity ||
-    (record.acquiredAccount !== undefined && !receipt) ||
+    (record.acquiredAccount !== undefined && !receipt && !staleUnboundClaudeAccount(record)) ||
     (await getClaudeProjectAccounts()?.configured())
   )
+}
+
+export type ClaudeNamingTarget = Pick<ClaudeNamingInputs, 'home' | 'projectIdentity'> &
+  Partial<Pick<ClaudeNamingInputs, 'command' | 'cwd'>>
+
+export async function claudeNamingTarget(
+  record: AgentSessionRecord,
+  owned: ClaudeNamingInputs | undefined,
+  snapshot: (record: AgentSessionRecord) => Promise<ClaudeNamingInputs>
+): Promise<ClaudeNamingTarget> {
+  const recipe = acquiredAgentSessionAccount(record, 'local')?.recipe
+  if (recipe?.projectIdentity) {
+    const projects = getClaudeProjectAccounts()
+    if (
+      !projects ||
+      (owned && (owned.projectIdentity !== recipe.projectIdentity || owned.home !== recipe.home))
+    ) {
+      throw new Error('Claude naming could not verify the project account.')
+    }
+    await projects.check(recipe)
+    return recipe
+  }
+  const fallback = owned ? Promise.resolve(owned) : snapshot(record)
+  void fallback.catch(() => {})
+  if (owned?.projectIdentity || (await protectsClaudeProject(record))) {
+    throw new Error('Claude naming requires a verified project account.')
+  }
+  return fallback
 }

@@ -1,3 +1,11 @@
+import {
+  agentSessionFailureFact,
+  providerDiagnostic
+} from '../../../../shared/agent-session/failures/agent-session-failure'
+import {
+  ClaudeDispatchContentError,
+  claudeDispatchPrompt
+} from '../dispatch/claude-structured-dispatch-content'
 import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import {
   keptRunningProviderRelayPid,
@@ -62,6 +70,7 @@ const initialize = lazyZodSchema(() =>
       apiProvider: z.literal('firstParty'),
       email: z.string(),
       organization: z.string(),
+      tokenSource: z.string().optional(),
       apiKeySource: z.string().optional()
     })
   })
@@ -176,8 +185,12 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
     )
   }
   const expected = await verify()
+  let initialized = false
   return {
     async verify(prompt) {
+      if (!initialized) {
+        throw new Error('Claude has not verified the project account.')
+      }
       if (/^\/(?:login|logout|resume)(?:\s|$)/i.test(prompt ?? '')) {
         throw new Error(
           'Use Orca’s account settings and chat resume for this project conversation.'
@@ -191,11 +204,13 @@ export async function proveClaudeProjectLaunch(launch: ClaudeStructuredLaunch): 
       const account = initialize.safeParse(result).data?.account
       if (
         !account ||
+        account.tokenSource === 'none' ||
         (account.apiKeySource && account.apiKeySource !== 'none') ||
         claudeProjectIdentity(account.email, account.organization) !== expected
       ) {
         throw new Error('Claude initialized under a different or unverifiable project account.')
       }
+      initialized = true
     }
   }
 }
@@ -232,5 +247,32 @@ export async function claudeProjectLaunch(record: AgentSessionRecord, keptHome?:
       const clean = withoutInheritedClaudeConfigDir(env)
       return recipe.route === 'managed' ? { ...clean, CLAUDE_CONFIG_DIR: recipe.home } : clean
     }
+  }
+}
+
+export function prepareClaudeProjectDispatch(
+  {
+    verifyProjectAccount: verify
+  }: { verifyProjectAccount?: (prompt: string | null) => Promise<void> },
+  content: readonly unknown[],
+  before?: () => Promise<{ steers: boolean }>
+) {
+  if (!verify) {
+    return before
+  }
+  return async () => {
+    const result = await before?.()
+    try {
+      await verify(claudeDispatchPrompt(content))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Claude account verification failed.'
+      throw new ClaudeDispatchContentError(
+        message,
+        agentSessionFailureFact('providerRejected', {
+          detail: providerDiagnostic(message, 'person')
+        })
+      )
+    }
+    return result ?? { steers: false }
   }
 }

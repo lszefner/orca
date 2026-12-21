@@ -1,4 +1,3 @@
-import { protectsClaudeProject } from '../../claude-accounts/profiles/routing/claude-project-accounts'
 import { activeProviderContext } from '../../../shared/agent-session/conversation-context/agent-session-provider-context'
 import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
 import { claudeSessionIdForOrcaSession } from '../structured/lifecycle/claude-structured-session-id'
@@ -7,6 +6,10 @@ import {
   type ClaudeNamingGeneration
 } from './claude-naming-generation'
 import type { ClaudeNamingInputs } from './claude-naming-invocation'
+import {
+  claudeNamingTarget,
+  type ClaudeNamingTarget
+} from '../../claude-accounts/profiles/routing/claude-project-accounts'
 import { renameClaudeTranscript } from '../transcripts/claude-provider-session-rename'
 import type { StructuredAgentSessionAcquireInput } from '../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
 
@@ -15,7 +18,7 @@ type Intent = {
   name: string
   sequence: number
   inheritance?: boolean
-  inputs: Promise<ClaudeNamingInputs>
+  inputs: Promise<ClaudeNamingTarget>
 }
 type Operation = {
   latest: Intent
@@ -43,7 +46,10 @@ function matches(generation: ClaudeNamingGeneration, record: AgentSessionRecord)
   )
 }
 
-function sameLaunch(a: ClaudeNamingInputs, b: ClaudeNamingInputs): boolean {
+function sameLaunch(a: ClaudeNamingInputs, b: ClaudeNamingTarget): boolean {
+  if (a.projectIdentity || b.projectIdentity) {
+    return a.projectIdentity === b.projectIdentity && a.home === b.home
+  }
   return a.home === b.home && a.cwd === b.cwd && a.command === b.command
 }
 
@@ -126,7 +132,7 @@ export class ClaudeConversationNaming {
     const owned = [...generations].find(
       (generation) => generation.inputs && generation.phase !== 'exited'
     )
-    const inputs = owned?.inputs ? Promise.resolve(owned.inputs) : this.deps.snapshot(input.record)
+    const inputs = claudeNamingTarget(input.record, owned?.inputs, this.deps.snapshot)
     // Capture immediately even while an earlier issued occurrence is being joined.
     void inputs.catch(() => {})
     const intent = { ...input, inputs }
@@ -193,9 +199,6 @@ export class ClaudeConversationNaming {
       for (;;) {
         const intent = operation.latest
         try {
-          if (await protectsClaudeProject(intent.record)) {
-            return
-          }
           const inputs = await intent.inputs
           if (operation.latest !== intent) {
             continue

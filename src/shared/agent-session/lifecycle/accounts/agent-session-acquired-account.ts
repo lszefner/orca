@@ -63,6 +63,20 @@ const acquiredAccountSchema = lazyZodSchema(() =>
 )
 export type AgentSessionAcquiredAccount = z.infer<typeof acquiredAccountSchema>
 
+/** Only a well-formed, superseded desktop observation may be discarded without project policy. */
+export function staleUnboundClaudeAccount(record: AgentSessionRecord): boolean {
+  const receipt = acquiredAccountSchema.safeParse(record.acquiredAccount).data
+  return Boolean(
+    receipt &&
+    !receipt.recipe.projectIdentity &&
+    receipt.hostId === 'local' &&
+    receipt.sessionId === record.sessionId &&
+    receipt.scope === agentSessionScopeKey(record.location) &&
+    receipt.fence <= receipt.observedThroughFence &&
+    receipt.observedThroughFence < record.lease.runtimeFence
+  )
+}
+
 /** This optional host observation never changes founding identity or saved choices. */
 export function acquiredAgentSessionAccount(
   record: AgentSessionRecord,
