@@ -73,13 +73,16 @@ const status = lazyZodSchema(() =>
 )
 const initialize = lazyZodSchema(() =>
   z.object({
-    account: z.object({
-      apiProvider: z.literal('firstParty'),
-      email: z.string(),
-      organization: z.string(),
-      tokenSource: z.literal('claude.ai'),
-      apiKeySource: z.literal('none').optional()
-    })
+    account: z
+      .object({
+        apiProvider: z.literal('firstParty'),
+        email: z.string(),
+        organization: z.string(),
+        tokenSource: z.literal('claude.ai').optional(),
+        subscriptionType: z.string().trim().optional(),
+        apiKeySource: z.literal('none').optional()
+      })
+      .refine((account) => Boolean(account.tokenSource || account.subscriptionType))
   })
 )
 

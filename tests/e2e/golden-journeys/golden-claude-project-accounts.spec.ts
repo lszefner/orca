@@ -259,16 +259,22 @@ test('Claude keeps a bound queued retry and routes fresh chats and workers by pr
   await sendWorker('work', 2)
   await activate(personal!)
   await send('Synthetic personal follow-up', 'personal', 2)
-  await sendWorker('personal', 3)
-
   const personalSession = turns().find(
     (turn) => turn.prompt === 'Synthetic personal prompt'
   )!.sessionId
-  await retryAfterOverride(
-    'Synthetic prompt for the replaced auth configuration',
-    4,
-    personalSession
-  )
+  const prompt = 'Synthetic prompt for the replaced auth configuration'
+  writeOverride()
+  await submit(prompt)
+  await expect(
+    chat.getByRole('alert').filter({ hasText: 'Check Claude settings' }).first()
+  ).toBeVisible()
+  expect(turns().filter((t) => t.prompt.includes(prompt))).toEqual([])
+  rmSync(override)
+  await send(prompt, 'personal', 3)
+  expect(turns().filter((t) => t.prompt.includes(prompt))).toEqual([
+    { prompt, workspaceProfile: 'personal', sessionId: personalSession }
+  ])
+  await sendWorker('personal', 4)
   expect(existsSync(log.replace(/\.jsonl$/, '-background.jsonl'))).toBe(false)
   for (const launch of launches().filter((entry) => entry.args.includes('stream-json'))) {
     expect(launch.configDir).toBe(launch.workspaceProfile === 'personal' ? personalHome : null)

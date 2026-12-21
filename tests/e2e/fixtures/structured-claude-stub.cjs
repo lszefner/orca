@@ -53,7 +53,10 @@ const initializeResponse = {
     ? {
         email: `${workspaceProfile}@example.test`,
         organization: workspaceProfile,
-        tokenSource: 'claude.ai',
+        // Claude Code 2.1.334 omits tokenSource for subscription logins.
+        ...(workspaceProfile === 'personal'
+          ? { subscriptionType: 'max' }
+          : { tokenSource: 'claude.ai' }),
         apiProvider: 'firstParty'
       }
     : {},
