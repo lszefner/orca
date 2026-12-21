@@ -28,7 +28,6 @@ import {
   getRuntimeTargetHostId,
   ipcOrRuntimeTargetForHostId
 } from '@/runtime/rpc/targets/runtime-client-target'
-import { getFolderWorkspaceHostId } from '../../../../../shared/folder-workspaces/folder-workspace-host-id'
 import {
   folderWorkspaceKey,
   parseWorkspaceKey
@@ -58,6 +57,7 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
   const worktrees = useAllWorktrees()
   const repos = useAppStoreKey('repos')
   const groups = useAppStoreKey('projectGroups')
+  const restored = useAppStoreKey('restoredRuntimeHostIdByWorkspaceSessionKey')
   return useMemo(() => {
     const byId = new Map<string, ProjectPaneOwner>()
     const seen = new Set<string>()
@@ -92,13 +92,22 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
     }
     const groupsById = Map.groupBy(groups, (group) => group.id)
     const foldersByKey = new Map<string, (typeof folderWorkspaces)[number]>()
+    const catalog = { projectGroups: groups, restoredRuntimeHostIdByWorkspaceSessionKey: restored }
     for (const row of folderWorkspaces) {
       const id = folderWorkspaceKey(row.id)
-      const owner = { id, hostId: getFolderWorkspaceHostId(row, groups), label: row.name }
-      const group = getPaneGroupName(row, groupsById.get(row.projectGroupId), owner.hostId)
+      // Resolve each twin independently, without a temporary preference from the active pane.
+      const resolved = getResolvedExecutionHostIdForWorktree(
+        { ...catalog, folderWorkspaces: [row] },
+        id
+      )
+      const hostId = row.connectionId ? getRepoExecutionHostId(row) : resolved
+      const owner = { id, hostId: hostId ?? undefined, label: row.name }
+      const group = hostId
+        ? getPaneGroupName(row, groupsById.get(row.projectGroupId), hostId)
+        : undefined
       locations.set(id, { path: row.folderPath, group })
-      foldersByKey.set(getWorktreeHostIdentity(owner), row)
-      add(owner, row.isArchived)
+      foldersByKey.set(hostId ? getWorktreeHostIdentity(owner) : id, row)
+      add(owner, row.isArchived || !resolved || resolved !== hostId)
     }
     const owners = Array.from(byId.values())
     disambiguateProjectPaneLabels(owners, locations)
@@ -109,7 +118,7 @@ function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
       byId,
       byKey: new Map<string, ProjectPaneOwner>(owners.map((o) => [getWorktreeHostIdentity(o), o]))
     }
-  }, [worktrees, repos, groups, folderWorkspaces, snapshot])
+  }, [worktrees, repos, groups, restored, folderWorkspaces, snapshot])
 }
 
 function activate(owner: ProjectPaneOwner): boolean {
@@ -155,7 +164,7 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
       return false
     }
     if (parseWorkspaceKey(id)?.type === 'folder') {
-      const folder = foldersByKey.get(key)
+      const folder = foldersByKey.get(key) ?? foldersByKey.get(id)
       if (folder) {
         return !folder.isArchived
       }
