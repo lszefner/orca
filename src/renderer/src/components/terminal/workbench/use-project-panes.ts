@@ -37,6 +37,7 @@ import { collectTabGroupLayoutGroupIds } from '../../../../../shared/workspace-l
 import {
   landingPlacement,
   readProjectPanes,
+  retainedSplitPath,
   saveProjectPanes,
   selectProjectPane
 } from './project-pane-layout'
@@ -219,7 +220,7 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
       ...buildSplitNode(sourceKey, focused, placement.direction, placement.position),
       ratio: placement.ratio
     }
-    setStored({ tree: panes ? replaceLeaf(panes.tree, sourceKey, branch) : branch, focused })
+    setStored({ tree: next ? replaceLeaf(next.tree, sourceKey, branch) : branch, focused })
   }
 
   function openLanding(worktreeId: string, groupId: string, targetId: string): void {
@@ -254,7 +255,7 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
 
   const close = useCallback(
     (owner: ProjectPaneOwner): void => {
-      if (!panes) {
+      if (!panes || !next) {
         return
       }
       const key = getWorktreeHostIdentity(owner)
@@ -264,15 +265,21 @@ export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
       if (!successor || !activate(successor)) {
         return
       }
-      const tree = removeGroupLayoutLeaf(panes.tree, key)
+      const tree = removeGroupLayoutLeaf(next.tree, key)
       setStored(tree?.type === 'split' ? { tree, focused } : null)
     },
-    [panes, byKey]
+    [panes, next, byKey]
   )
   function resize(path: string[], ratio: number): void {
-    setStored(
-      (current) => current && { ...current, tree: updateSplitRatio(current.tree, path, ratio) }
-    )
+    setStored((current) => {
+      if (!current) {
+        return null
+      }
+      const retained = retainedSplitPath(current.tree, path, (key) => byKey.has(key))
+      return retained
+        ? { ...current, tree: updateSplitRatio(current.tree, retained, ratio) }
+        : current
+    })
   }
   return {
     tree: panes?.tree,
