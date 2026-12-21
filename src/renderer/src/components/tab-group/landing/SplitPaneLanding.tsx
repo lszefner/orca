@@ -39,7 +39,7 @@ import {
 } from '@/components/ui/command'
 import { LandingAgentResults, LandingDefaultAgentItem } from './split-pane-landing-agents'
 import { LandingFileResults } from './split-pane-landing-files'
-import { LandingItemShortcut, landingQueryMatches } from './split-pane-landing-item'
+import { LandingItemShortcut, landingQueryMatches, workspaceValue } from './split-pane-landing-item'
 import { ProjectPanesContext } from '@/components/terminal/workbench/project-panes'
 import { PaneCard } from '../panel/PaneCard'
 import { keepFocusPressProps } from '@/lib/overlay-interaction/focus-keeping-press'
@@ -325,17 +325,20 @@ export function SplitPaneLanding({
                 ) : null}
                 {projectPanes && matches?.length ? (
                   <CommandGroup heading={t('dashboard.sidebar.workspaces', 'Workspaces')}>
-                    {matches.map(({ id, label }) => (
-                      <CommandItem
-                        key={id}
-                        value={`workspace:${id}`}
-                        selection="palette"
-                        onSelect={() => projectPanes.openLanding(worktreeId, groupId, id)}
-                      >
-                        <Folder className="text-muted-foreground" />
-                        <span className="min-w-0 flex-1 truncate">{label}</span>
-                      </CommandItem>
-                    ))}
+                    {matches.map((owner) => {
+                      const value = workspaceValue(owner)
+                      return (
+                        <CommandItem
+                          key={value}
+                          value={value}
+                          selection="palette"
+                          onSelect={() => projectPanes.openLanding(worktreeId, groupId, owner.id)}
+                        >
+                          <Folder className="text-muted-foreground" />
+                          <span className="min-w-0 flex-1 truncate">{owner.label}</span>
+                        </CommandItem>
+                      )
+                    })}
                   </CommandGroup>
                 ) : null}
               </CommandList>
