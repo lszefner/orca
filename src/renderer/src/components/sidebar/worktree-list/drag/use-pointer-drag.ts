@@ -120,7 +120,6 @@ export function useWorktreePointerDrag(args: {
       drag.preview = preview
       drag.previewOffsetX = offsetX
       drag.previewOffsetY = offsetY
-      suppressWorktreeClickUntilRef.current = window.performance.now() + 500
       setSidebarPointerDragDocumentStyles(true)
       session.worktreeDragSessionRef.current = {
         draggingWorktreeId: drag.worktreeKey,
@@ -154,8 +153,7 @@ export function useWorktreePointerDrag(args: {
       scheduleWorktreePointerDragFrame,
       session,
       setWorktreeDragState,
-      startWorktreePointerAutoscroll,
-      suppressWorktreeClickUntilRef
+      startWorktreePointerAutoscroll
     ]
   )
 
@@ -271,6 +269,11 @@ export function useWorktreePointerDrag(args: {
   })
 
   useEffect(() => {
+    const handlePointerDown = (): void => {
+      // A new press starts a separate gesture, even immediately after a drop.
+      suppressWorktreeClickUntilRef.current = 0
+    }
+
     const handleClick = (event: MouseEvent): void => {
       if (window.performance.now() >= suppressWorktreeClickUntilRef.current) {
         return
@@ -280,8 +283,12 @@ export function useWorktreePointerDrag(args: {
       event.stopImmediatePropagation()
     }
 
+    document.addEventListener('pointerdown', handlePointerDown, true)
     document.addEventListener('click', handleClick, true)
-    return () => document.removeEventListener('click', handleClick, true)
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown, true)
+      document.removeEventListener('click', handleClick, true)
+    }
   }, [suppressWorktreeClickUntilRef])
 
   return { handleWorktreeRowPointerDown, handleWorktreeRowClickCapture }
