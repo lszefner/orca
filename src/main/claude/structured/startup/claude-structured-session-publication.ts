@@ -33,7 +33,8 @@ import { isClaudeNoLoginStartFailure } from './claude-structured-init-proof'
 import { claudeLaunchExternalAuth, claudeUsesExternalAuth } from './claude-external-auth'
 
 export function claudeSessionInitialization(input: {
-  launch: ClaudeStructuredLaunch
+  sessionId?: string
+  launch: ClaudeStructuredLaunch & Pick<ClaudeAcquisitionLaunch, 'projectProof'>
   proof: ClaudeSession['initialization']['proof']
   contextActivity: number
   onLateRefusal: ClaudeSession['initialization']['onLateRefusal']
@@ -46,17 +47,24 @@ export function claudeSessionInitialization(input: {
   const { launch, proof, contextActivity, onLateRefusal, startup, naming, connection } = input
   const launchExternalAuth = claudeLaunchExternalAuth(launch.env)
   const launchSendsCustomAuthHeader = launchExternalAuth.customAuthHeader === true
-  const facts = naming
+  const { projectProof } = launch
+  const eager = naming || projectProof
+  const retainedProject = Boolean(projectProof && keptClaudeAgentRelay(connection))
+  const facts = eager
     ? readClaudeStartupFacts({
         connection,
         initProof: proof,
-        sessionId: naming.chat,
+        retainedProject,
+        sessionId: naming?.chat ?? input.sessionId ?? launch.providerSessionId,
         providerSessionId: launch.providerSessionId,
         resumesTranscript: launch.resumesTranscript,
         account: launch.account,
         launchSendsCustomAuthHeader,
         emit: input.emit,
         requestTimeoutMs: input.requestTimeoutMs
+      }).then(async (result) => {
+        await projectProof?.assertInitialization(result, connection)
+        return result
       })
     : undefined
   void facts
@@ -86,6 +94,7 @@ export function claudeSessionInitialization(input: {
     launchSendsCustomAuthHeader,
     launchExternalAuth,
     ...(launch.accountRecipe ? { accountRecipe: launch.accountRecipe } : {}),
+    verifyProjectAccount: projectProof?.verify ?? launch.checkProjectAccount,
     resumesTranscript: launch.resumesTranscript,
     claudeConfigDir: launch.claudeConfigDir,
     cwd: launch.cwd,
@@ -140,6 +149,7 @@ export function createClaudeSessionPublication(input: {
       : undefined
   const initialization = claudeSessionInitialization({
     ...input.initialization,
+    sessionId: input.request.identity.sessionId,
     launch: input.launch,
     connection: input.connection,
     requestTimeoutMs: input.deps.requestTimeoutMs
@@ -153,7 +163,10 @@ export function createClaudeSessionPublication(input: {
         ? {
             kind: 'kept',
             ...(input.launch.accountRecipe
-              ? { accountAcquisitionGeneration: acquisitionGeneration }
+              ? {
+                  accountAcquisitionGeneration: acquisitionGeneration,
+                  verifiedProjectIdentity: input.launch.accountRecipe.projectIdentity
+                }
               : {})
           }
         : {
