@@ -1,6 +1,7 @@
-/** Human-readable import sources aligned with CHROMIUM_BROWSERS in
+/** Human-readable import sources aligned with CHROMIUM_COOKIE_BROWSERS in
  *  browser-cookie-source-profiles.ts plus Firefox/Safari detection. */
 const CHROMIUM_COOKIE_IMPORT_SOURCES = [
+  { label: 'Dia', mac: true, win: false, linux: false },
   { label: 'Google Chrome', mac: true, win: true, linux: true },
   { label: 'Microsoft Edge', mac: true, win: true, linux: true },
   { label: 'Arc', mac: true, win: false, linux: false },

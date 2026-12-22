@@ -188,7 +188,7 @@ export async function claudeDispatchMessageContent(
   return content
 }
 
-function claudeDispatchPrompt(content: readonly unknown[]): string | null {
+export function claudeDispatchPrompt(content: readonly unknown[]): string | null {
   const last = claudeRecord(content.at(-1))
   return last?.type === 'text' && typeof last.text === 'string' ? last.text : null
 }

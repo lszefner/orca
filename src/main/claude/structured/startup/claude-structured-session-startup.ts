@@ -76,6 +76,7 @@ export type ClaudeStartupFacts = ClaudeInitializeFacts & {
 export async function readClaudeStartupFacts(input: {
   connection: ClaudeStreamJsonConnection
   initProof: ClaudeInitProof
+  retainedProject?: boolean
   sessionId: string
   providerSessionId: string
   resumesTranscript: boolean
@@ -86,6 +87,10 @@ export async function readClaudeStartupFacts(input: {
 }): Promise<ClaudeInitializeFacts> {
   let settingsAuthSnapshot: ClaudeExternalAuthSettingsSnapshot | null | undefined
   const control = input.connection.initializationResult().then(async (result) => {
+    // A cached no-login response cannot authorize restarting a running project agent.
+    if (input.retainedProject) {
+      return result
+    }
     settingsAuthSnapshot = await verifyClaudeStartupAuth({
       result,
       account: input.account,
@@ -131,11 +136,8 @@ export async function readClaudeStartupFacts(input: {
       new Error('claude session closed before startup completed')
     )
   }
-  input.emit({
-    type: 'options',
-    sessionId: input.sessionId,
-    models: readClaudeModels(initialization)
-  })
+  const models = readClaudeModels(initialization)
+  input.emit({ type: 'options', sessionId: input.sessionId, models })
   return {
     init: input.initProof.seen(),
     initProof: input.initProof,
