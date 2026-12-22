@@ -1,4 +1,8 @@
+import type { AppState } from '@/store/types'
+import { findIndexedRepoOwnerForHost } from '../ownership/repo-owner-index'
 import { isWorktreeRetiredByRemoval } from '../../../../../shared/worktree/removal/removal-visibility'
+import { resolveQualifiedWorktreeExecutionOwner } from '../ownership/qualified-worktree-execution-owner'
+import { selectWorktreesByRepo } from '@/store/workspaces/catalog/workspace-record-fields'
 import { signalWorkspaceActivation } from './workspace-activation-signal'
 import { runtimeEnvironmentIdOrLocalUnlessTwin } from '../ownership/worktree-runtime-owner'
 import { noteUserWorkspaceOpen } from './workspace-switch-user-act'
@@ -45,6 +49,22 @@ const canInspectAgentActivationInventory = (): boolean =>
   typeof window.api?.runtime?.call === 'function' &&
   typeof window.api?.pty?.listSessions === 'function'
 
+export function resolveProjectPaneWorktree(
+  worktreesByRepo: AppState['worktreesByRepo'],
+  repos: AppState['repos'],
+  id: string
+) {
+  const resolved = resolveQualifiedWorktreeExecutionOwner(worktreesByRepo, repos, id)
+  if (!resolved?.owner) {
+    return null
+  }
+  const { hostId, worktree } = resolved
+  const repo = findIndexedRepoOwnerForHost(repos, worktree.repoId, hostId)
+  return repo && !repo.hiddenAt && !worktree.isArchived && !isWorktreeRetiredByRemoval(worktree)
+    ? resolved
+    : null
+}
+
 export function activateAndRevealWorktreeWithOutcome(
   worktreeId: string,
   opts?: WorktreeActivationOptions
@@ -63,7 +83,14 @@ function activateAndRevealWorktreeInternal(
   opts?: WorktreeActivationOptions
 ): WorkspaceActivationOutcome {
   const state = useAppStore.getState()
-  const wt = state.getKnownWorktreeById(worktreeId, opts?.executionHostId)
+  const paneOwner = opts?.fromProjectPane
+    ? resolveProjectPaneWorktree(selectWorktreesByRepo(state), state.repos, worktreeId)
+    : null
+  const wt = opts?.fromProjectPane
+    ? paneOwner && paneOwner.hostId === opts.executionHostId
+      ? paneOwner.worktree
+      : undefined
+    : state.getKnownWorktreeById(worktreeId, opts?.executionHostId)
   if (!wt || isWorktreeRetiredByRemoval(wt)) {
     return { refused: { reason: 'workspace-missing', failureNotified: false } }
   }

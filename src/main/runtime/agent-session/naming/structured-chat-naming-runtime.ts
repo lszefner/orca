@@ -7,6 +7,7 @@ import {
 } from '../../../../shared/bots/bot-home-of'
 import { botOfHomeWorkspace } from '../../../../shared/bots/bot-homes'
 import { createChatOrcaSessionIdResolver } from '../../orchestration/addressing/session-lineage/canonical-orca-session-id'
+import { protectsClaudeProject } from '../../../claude-accounts/profiles/routing/claude-project-accounts'
 import { normalizeSourceControlAiSettings } from '../../../../shared/source-control/ai/settings/source-control-ai-settings'
 import { resolveSourceControlActionRecipe } from '../../../../shared/source-control/ai/source-control-ai-operation-policy'
 import { normalizeSourceControlActionRecipe } from '../../../../shared/source-control/ai/recipes/source-control-ai-actions'
@@ -100,7 +101,7 @@ export function structuredChatNamingDeps(
     },
     generate: async (record, firstPrompt, shouldExecute) => {
       // Unsupported execution contexts keep the seed regardless of native naming settings.
-      if (record.location.wslDistro !== null) {
+      if (record.location.wslDistro !== null || (await protectsClaudeProject(record))) {
         return null
       }
       const workspace = await runtime.resolveWorkspace(record.location.workspaceId)

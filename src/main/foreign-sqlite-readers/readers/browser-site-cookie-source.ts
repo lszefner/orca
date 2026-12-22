@@ -3,7 +3,7 @@ import { isAbsolute, relative } from 'node:path'
 import SyncDatabase from '../../sqlite/sync-database'
 import type { SiteCookieSource } from '../browser-site-cookie-source-result'
 import {
-  CHROMIUM_BROWSERS,
+  CHROMIUM_COOKIE_BROWSERS,
   type DetectedBrowser
 } from '../../browser/cookies/sources/browser-cookie-source-profiles'
 import {
@@ -95,7 +95,7 @@ function isFirefoxDatabaseUnderRoot(cookiesPath: string): boolean {
 async function detectSourceBrowsers(): Promise<DetectedBrowser[]> {
   // Why no Safari: reading its container can raise a macOS privacy prompt, never acceptable unasked.
   const found = await Promise.all([
-    ...CHROMIUM_BROWSERS.map((browser) =>
+    ...CHROMIUM_COOKIE_BROWSERS.map((browser) =>
       detectInstalledBrowserByFamily(browser.family).catch(() => null)
     ),
     detectFirefox().catch(() => null)
@@ -103,7 +103,7 @@ async function detectSourceBrowsers(): Promise<DetectedBrowser[]> {
   return found.filter((browser): browser is DetectedBrowser => browser !== null)
 }
 
-/** The profile on this computer that most recently wrote importable cookies for the site. */
+/** Prefer Dia's freshest site cookies, then the freshest other source. */
 export async function readBrowserSiteCookieSource(
   site: string,
   nowMs: number
@@ -112,6 +112,9 @@ export async function readBrowserSiteCookieSource(
   let profilesAttempted = 0
   let profilesRead = 0
   for (const browser of await detectSourceBrowsers()) {
+    if (best?.browserFamily === 'dia') {
+      break
+    }
     const directories = (
       browser.profiles.length
         ? browser.profiles.map((profile) => profile.directory)

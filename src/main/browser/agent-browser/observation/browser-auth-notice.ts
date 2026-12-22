@@ -32,6 +32,7 @@ const BROWSER_FAMILY_LABELS: Partial<Record<BrowserSessionProfileSource['browser
     firefox: 'Firefox',
     safari: 'Safari',
     comet: 'Comet',
+    dia: 'Dia',
     helium: 'Helium',
     vivaldi: 'Vivaldi'
   }
