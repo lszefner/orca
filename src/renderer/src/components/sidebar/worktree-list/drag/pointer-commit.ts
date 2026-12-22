@@ -1,3 +1,4 @@
+import { dropOnProjectPane } from './project-pane-drop'
 import { dropWorkspacesOutsideWindow } from './sidebar-window-drop'
 import { getWorktreeReorderDropPoint } from './worktree-lineage-drag-drop'
 import {
@@ -54,7 +55,12 @@ function commitStatusOrPinDrop(
 export function commitWorktreePointerDrop(args: PointerDropCommitArgs): void {
   const { event, drag, ctx } = args
   const windowDrop = dropWorkspacesOutsideWindow(event, drag.pickedCopies)
-  if (windowDrop || drag.windowOnly || !ctx.refreshWorktreeDragSession()) {
+  if (
+    windowDrop ||
+    (!drag.windowOnly && !ctx.refreshWorktreeDragSession()) ||
+    dropOnProjectPane(event, drag) ||
+    drag.windowOnly
+  ) {
     ctx.clearWorktreeDrag(windowDrop || undefined)
     return
   }

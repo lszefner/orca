@@ -25,7 +25,7 @@ async function settleLifecycleCall(
 export async function activateWorktreeFromSidebar(
   worktreeId: string,
   executionHostId?: ExecutionHostId,
-  options?: { revealInSidebar?: boolean }
+  options?: { revealInSidebar?: boolean; fromProjectPane?: boolean }
 ): Promise<void> {
   const workspaceScope = parseWorkspaceKey(worktreeId)
   if (workspaceScope?.type === 'folder') {
@@ -42,6 +42,7 @@ export async function activateWorktreeFromSidebar(
     navigationIntent: 'user-open',
     showWorkspaceList: true,
     revealInSidebar: false,
+    ...(options?.fromProjectPane ? { fromProjectPane: true } : {}),
     ...(executionHostId ? { executionHostId } : {})
   })
   if (activated === false) {

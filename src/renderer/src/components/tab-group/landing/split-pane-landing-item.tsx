@@ -1,3 +1,5 @@
+import { getWorktreeHostIdentity } from '../../../../../shared/worktree/host-qualified-identity'
+import type { ProjectPaneOwner } from '@/components/terminal/workbench/project-panes'
 import { useEffect, useEffectEvent } from 'react'
 
 /** Hide shortcuts on narrow cards so labels keep the room. */
@@ -10,6 +12,11 @@ export function LandingItemShortcut({ label }: { label: string | null }): React.
       {label}
     </span>
   )
+}
+
+// Remount a held option when its owner changes so release cannot select the replacement.
+export function workspaceValue(owner: ProjectPaneOwner & { ownerKey?: string }): string {
+  return `workspace:${JSON.stringify([owner.ownerKey, getWorktreeHostIdentity(owner)])}`
 }
 
 export function landingQueryMatches(label: string, query: string): boolean {

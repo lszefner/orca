@@ -1,5 +1,6 @@
 import * as codexLaunch from '../../../codex-accounts/runtime-home/routing/named-codex-launch-home'
 import type { TargetAccount } from '../../agent-session/launch/structured-agent-account-route'
+import { claudeProjectHome } from './claude-project-account-home'
 import type { StructuredAgentId } from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle'
 import { structuredAgentRuntimeMetadata } from '../../agent-session/installation/structured-agent-runtime-metadata'
 import { getProfileUserDataPath } from '../../../orca-profiles/profile-storage-paths'
@@ -48,7 +49,7 @@ export class StructuredAgentAccountHomes {
     worktree: string,
     purpose: 'launch' | 'read' | 'identity' | 'catalog',
     hostLaunchDirectory?: string,
-    accountFence?: AgentSessionAccountHome,
+    accountFence?: accountHome.AgentSessionAccountHome,
     named?: codexLaunch.NamedPreparation
   ) {
     const registration = structuredAgentRuntimeMetadata(agent)
@@ -61,9 +62,12 @@ export class StructuredAgentAccountHomes {
         location
       }: Pick<StructuredAgentAccountHomeRequest, 'launchEnv'> &
         Partial<Pick<StructuredAgentAccountHomeRequest, 'location'>>,
-      permissionMode?: string
-    ) =>
-      registration.resolveAccountHome(
+      permissionMode?: string, prior?: AgentSessionRecord) => {
+      const project = await claudeProjectHome(agent, location ?? null, prior)
+      if (project) {
+        return project
+      }
+      return registration.resolveAccountHome(
         {
           launchEnv,
           location: location ?? null,
@@ -99,6 +103,7 @@ export class StructuredAgentAccountHomes {
           hostSettings: () => this.host.requireStore().getSettings()
         }
       )
+    }
   }
 
   /** The account home a start of this chat would launch under now, read without side effects; null
@@ -107,7 +112,7 @@ export class StructuredAgentAccountHomes {
   async resolveForRecord(
     record: AgentSessionRecord,
     purpose: 'read' | 'identity' = 'read'
-  ): Promise<AgentSessionAccountHome | null> {
+  ): Promise<accountHome.AgentSessionAccountHome | null> {
     const { provider, location } = record
     const metadata = structuredAgentRuntimeMetadata(provider)
     // A chat with no conversation yet starts wherever the selection now points (its catalog read).
@@ -121,7 +126,7 @@ export class StructuredAgentAccountHomes {
       return null
     }
     const read = this.resolverFor(provider, '', beforeFirstTurn ? 'catalog' : purpose)
-    return (await read?.({ launchEnv, location })) ?? null
+    return (await read?.({ launchEnv, location }, undefined, record)) ?? null
   }
 
   /** This desktop selects the real System Default for Codex now: no managed account, and the
@@ -152,9 +157,9 @@ export class StructuredAgentAccountHomes {
   async prepareForRecord(
     record: AgentSessionRecord,
     directory: string,
-    fence?: AgentSessionAccountHome,
+    fence?: accountHome.AgentSessionAccountHome,
     targetAccount?: TargetAccount
-  ): Promise<AgentSessionAccountHome | codexAccount.CodexPreparedLaunchAccount | null> {
+  ): Promise<accountHome.AgentSessionAccountHome | codexAccount.CodexPreparedLaunchAccount | null> {
     const { provider, location } = record
     const metadata = structuredAgentRuntimeMetadata(provider)
     const overlay = this.host.launchEnv(provider, this.host.requireStore().getSettings())
@@ -171,7 +176,7 @@ export class StructuredAgentAccountHomes {
         ? normalizeCodexRuntimeSelection(this.host.requireStore().getSettings()).host
         : undefined
     const launchEnv = this.host.launchEnv(provider, this.host.requireStore().getSettings())
-    const home = (await prepare?.({ launchEnv, location })) ?? null
+    const home = (await prepare?.({ launchEnv, location }, undefined, record)) ?? null
     if (named) {
       return named.prepared(home)
     }

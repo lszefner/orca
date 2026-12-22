@@ -4,7 +4,31 @@ const { randomUUID } = require('node:crypto')
 const fs = require('node:fs')
 
 const [launchLog, ...args] = process.argv.slice(2)
-fs.appendFileSync(launchLog, `${JSON.stringify({ pid: process.pid, args })}\n`)
+const workspaceProfile = process.env.ORCA_E2E_CLAUDE_ACCOUNT_ROUTING_FIXTURE
+  ? process.env.CLAUDE_CONFIG_DIR
+    ? 'personal'
+    : 'work'
+  : null
+fs.appendFileSync(
+  launchLog,
+  `${JSON.stringify({ pid: process.pid, args, ...(workspaceProfile ? { workspaceProfile, configDir: process.env.CLAUDE_CONFIG_DIR ?? null } : {}) })}\n`
+)
+
+if (workspaceProfile && args[0] === 'auth' && args[1] === 'status') {
+  process.stdout.write(
+    JSON.stringify({
+      loggedIn: true,
+      authMethod: 'claude.ai',
+      apiProvider: 'firstParty',
+      email: `${workspaceProfile}@example.test`,
+      orgId: workspaceProfile,
+      orgName: workspaceProfile,
+      configDirectory:
+        process.env.CLAUDE_CONFIG_DIR || require('node:path').join(process.env.HOME, '.claude')
+    })
+  )
+  process.exit(0)
+}
 
 if (args.includes('--version') || args.includes('-v')) {
   process.stdout.write('2.1.280 (Claude Code)\n')
@@ -25,7 +49,17 @@ const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`)
 const initializeResponse = {
   commands: [],
   models: [{ value: 'default', displayName: 'Default', description: '' }],
-  account: {},
+  account: workspaceProfile
+    ? {
+        email: `${workspaceProfile}@example.test`,
+        organization: workspaceProfile,
+        // Claude Code 2.1.334 omits tokenSource for subscription logins.
+        ...(workspaceProfile === 'personal'
+          ? { subscriptionType: 'max' }
+          : { tokenSource: 'claude.ai' }),
+        apiProvider: 'firstParty'
+      }
+    : {},
   output_style: 'default',
   available_output_styles: ['default']
 }
@@ -232,6 +266,12 @@ function startTurn(frame) {
   )
   // The CLI's --replay-user-messages echo, which opens the turn.
   write({ ...frame, isReplay: true })
+  if (workspaceProfile) {
+    fs.appendFileSync(
+      launchLog.replace(/\.jsonl$/, '-routing.jsonl'),
+      `${JSON.stringify({ workspaceProfile, prompt: promptText(frame.message), sessionId })}\n`
+    )
+  }
   runPromptCommands(promptText(frame.message))
   const prompt = JSON.stringify(frame.message ?? '')
   if (prompt.includes('stream-load')) {
@@ -242,7 +282,7 @@ function startTurn(frame) {
   const pluginUi = prompt.includes('plugin-ui')
   // A line `reply: <markdown>` is answered with that text.
   const asked = promptText(frame.message).match(/^reply: (.+)$/m)?.[1]
-  const replyText = asked ?? (prompt.includes('long-reply') ? longReply() : 'Stub reply.')
+  const replyText = workspaceProfile ? `Reply from ${workspaceProfile} profile.` : asked ?? (prompt.includes('long-reply') ? longReply() : 'Stub reply.')
   if (prompt.includes('plugin-focus')) {
     write({
       type: 'system',
@@ -319,6 +359,12 @@ let buffer = ''
 let initSent = false
 process.stdin.setEncoding('utf8')
 process.stdin.on('data', (chunk) => {
+  if (workspaceProfile && !args.includes('stream-json')) {
+    fs.appendFileSync(
+      launchLog.replace(/\.jsonl$/, '-background.jsonl'),
+      `${JSON.stringify({ workspaceProfile, chunk })}\n`
+    )
+  }
   buffer += String(chunk)
   let index
   while ((index = buffer.indexOf('\n')) !== -1) {
@@ -354,7 +400,12 @@ process.stdin.on('data', (chunk) => {
       response: {
         subtype: 'success',
         request_id: frame.request_id,
-        response: subtype === 'initialize' ? initializeResponse : {}
+        response:
+          subtype === 'initialize'
+            ? initializeResponse
+            : workspaceProfile && subtype === 'get_settings'
+              ? { effective: {} }
+              : {}
       }
     })
     if (subtype === 'initialize' && !initSent) {

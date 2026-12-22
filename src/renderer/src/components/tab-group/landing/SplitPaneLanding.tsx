@@ -1,8 +1,8 @@
 import { workspaceFileRoot } from '@/lib/files/search/workspace-file-root'
 import { shallow } from '@/store/shallow'
 import { useAppStoreWithHostStatuses } from '@/store/slices/runtime-status/views/use-runtime-status-view'
-import { Fragment, useCallback, useRef, useState } from 'react'
-import { FilePlus, Globe, Smartphone, TerminalSquare, X } from 'lucide-react'
+import { Fragment, useCallback, useContext, useRef, useState } from 'react'
+import { FilePlus, Folder, Globe, Smartphone, TerminalSquare, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useAppStore } from '../../../store/index'
 import { useAppStoreEntry } from '@/store/use-app-store-keys'
@@ -39,7 +39,8 @@ import {
 } from '@/components/ui/command'
 import { LandingAgentResults, LandingDefaultAgentItem } from './split-pane-landing-agents'
 import { LandingFileResults } from './split-pane-landing-files'
-import { LandingItemShortcut, landingQueryMatches } from './split-pane-landing-item'
+import { LandingItemShortcut, landingQueryMatches, workspaceValue } from './split-pane-landing-item'
+import { ProjectPanesContext } from '@/components/terminal/workbench/project-panes'
 import { PaneCard } from '../panel/PaneCard'
 import { keepFocusPressProps } from '@/lib/overlay-interaction/focus-keeping-press'
 
@@ -92,10 +93,15 @@ export function SplitPaneLanding({
   const emulatorShortcut = useOptionalShortcutLabel('tab.newSimulator')
   const tabCloseShortcutCombos = useShortcutKeyComboDetails('tab.close')
   // Why: the tab-close binding closes only a marked split landing (isSplitLandingGroup), not an all-tabs-elsewhere pane.
-  const closesWithTabShortcut =
+  const isSplitLanding =
     useAppStoreEntry('splitLandingGroupIds', groupId) === worktreeId &&
     worktreeId !== FLOATING_TERMINAL_WORKTREE_ID
-  const closePaneShortcutCombos = closesWithTabShortcut ? tabCloseShortcutCombos : []
+  const projectPanes = useContext(ProjectPanesContext)
+  const workspaces = isSplitLanding
+    ? projectPanes?.owners.filter((owner) => owner.id !== worktreeId)
+    : undefined
+  const matches = workspaces?.filter((owner) => landingQueryMatches(owner.label, query))
+  const closePaneShortcutCombos = isSplitLanding ? tabCloseShortcutCombos : []
 
   const openTerminal = (): void => {
     void openNewTerminalTabInWorkspace(useAppStore.getState, worktreeId, groupId).catch(
@@ -165,10 +171,10 @@ export function SplitPaneLanding({
     (action): action is LandingAction => action !== null && landingQueryMatches(action.label, query)
   )
   const searching = query.trim() !== ''
-  const searchLabel = t(
-    'components.tabGroup.splitPaneLanding.searchAgentsAndFiles',
-    'Search agents and files'
-  )
+  const searchLabel =
+    narrowCard || workspaces?.length
+      ? t('components.tabGroup.splitPaneLanding.searchShort', 'Search')
+      : t('components.tabGroup.splitPaneLanding.searchAgentsAndFiles', 'Search agents and files')
   const closePaneLabel = t('components.tabGroup.splitPaneLanding.closePane', 'Close pane')
 
   const changeSelected = (next: string): void => {
@@ -258,14 +264,11 @@ export function SplitPaneLanding({
                 autoFocus={autoFocus}
                 value={query}
                 onValueChange={changeQuery}
-                placeholder={
-                  narrowCard
-                    ? t('components.tabGroup.splitPaneLanding.searchShort', 'Search')
-                    : searchLabel
-                }
+                placeholder={searchLabel}
               />
               <CommandList
                 ref={listRef}
+                className={workspaces?.length ? 'h-84!' : undefined}
                 data-focus-behavior="page"
                 onPointerMoveCapture={() => {
                   selectionDuringGestureRef.current = selected
@@ -319,6 +322,24 @@ export function SplitPaneLanding({
                     query={query}
                     onResultsChange={highlightFirstRow}
                   />
+                ) : null}
+                {projectPanes && matches?.length ? (
+                  <CommandGroup heading={t('dashboard.sidebar.workspaces', 'Workspaces')}>
+                    {matches.map((owner) => {
+                      const value = workspaceValue(owner)
+                      return (
+                        <CommandItem
+                          key={value}
+                          value={value}
+                          selection="palette"
+                          onSelect={() => projectPanes.openLanding(worktreeId, groupId, owner.id)}
+                        >
+                          <Folder className="text-muted-foreground" />
+                          <span className="min-w-0 flex-1 truncate">{owner.label}</span>
+                        </CommandItem>
+                      )
+                    })}
+                  </CommandGroup>
                 ) : null}
               </CommandList>
             </Command>

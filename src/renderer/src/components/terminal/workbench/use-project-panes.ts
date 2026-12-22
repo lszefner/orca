@@ -1,0 +1,308 @@
+import { selectFolderWorkspaceOnHost } from '@/store/folder-workspaces/folder-workspace-record-index'
+import { findIndexedRepoOwnerForHost } from '@/lib/workspace/ownership/repo-owner-index'
+import { activateProjectPane as activate, gitPaneOwner } from './project-pane-activation'
+import { useRetainProjectWorktree } from './use-retain-project-worktree'
+import {
+  getWorktreeHostIdentity,
+  getWorktreeIdFromHostIdentity,
+  getExecutionHostIdFromWorktreeHostIdentity
+} from '../../../../../shared/worktree/host-qualified-identity'
+import {
+  hasWindowOwnershipSnapshotHydrated,
+  isMainWindow,
+  isWorkspaceOwnedByThisWindow,
+  useWindowOwnershipSnapshot
+} from '@/lib/workspace/ownership/window-ownership-client'
+import { useCallback, useLayoutEffect, useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { useAppStore } from '@/store'
+import { appStoreActions } from '@/store/actions'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
+import { getIndexedAllWorktrees } from '@/store/slices/worktrees/listing/worktree-catalog-index'
+import { isSplitLandingGroup } from '@/store/slices/tabs/split-landing-groups'
+import { getResolvedExecutionHostIdForWorktree } from '@/lib/workspace/ownership/resolved-worktree-execution-host'
+import { getRepoExecutionHostId } from '../../../../../shared/execution-host/execution-host'
+import { isHostCatalogIdentityCurrent } from '@/store/host-catalog/host-catalog-fence'
+import {
+  getRuntimeTargetHostId,
+  ipcOrRuntimeTargetForHostId
+} from '@/runtime/rpc/targets/runtime-client-target'
+import {
+  folderWorkspaceKey,
+  parseWorkspaceKey
+} from '../../../../../shared/workspace/identity/workspace-scope'
+import { isWorktreeRetiredByRemoval } from '../../../../../shared/worktree/removal/removal-visibility'
+import {
+  findClosedGroupSuccessorId,
+  removeGroupLayoutLeaf,
+  updateSplitRatio
+} from '../../../../../shared/workspace-layout/tab-groups/tab-group-layout-tree'
+import { collectTabGroupLayoutGroupIds } from '../../../../../shared/workspace-layout/tab-groups/tab-group-moves'
+import {
+  landingPlacement,
+  splitProjectPane,
+  projectVisiblePanes,
+  readProjectPanes,
+  retainedSplitPath,
+  saveProjectPanes,
+  selectProjectPane
+} from './project-pane-layout'
+import { disambiguateProjectPaneLabels, getPaneGroupName } from './project-pane-labels'
+import { PROJECT_PANE_DROP, type ProjectPaneDrop, type ProjectPaneOwner } from './project-panes'
+import type { TerminalWorkspaceStoreController } from './use-terminal-workspace-store-bindings'
+
+function useOwners({ folderWorkspaces }: TerminalWorkspaceStoreController) {
+  const snapshot = useWindowOwnershipSnapshot()
+  const worktreesByRepo = useAppStoreKey('worktreesByRepo')
+  const repos = useAppStoreKey('repos')
+  const groups = useAppStoreKey('projectGroups')
+  const restored = useAppStoreKey('restoredRuntimeHostIdByWorkspaceSessionKey')
+  return useMemo(() => {
+    const byId = new Map<string, ProjectPaneOwner>()
+    const seen = new Set<string>()
+    function add(owner: ProjectPaneOwner, hidden: boolean): void {
+      // Workbench surfaces are keyed by bare ID, so a host twin cannot safely share one.
+      if (
+        seen.has(owner.id) ||
+        hidden ||
+        !isWorkspaceOwnedByThisWindow(owner.id, owner.hostId, snapshot)
+      ) {
+        byId.delete(owner.id)
+      } else {
+        byId.set(owner.id, owner)
+      }
+      seen.add(owner.id)
+    }
+    const locations = new Map<string, { path: string; group?: string }>()
+    // The display catalog folds direct SSH and hub publications with the same physical host.
+    for (const row of getIndexedAllWorktrees(worktreesByRepo)) {
+      const owner = gitPaneOwner(worktreesByRepo, repos, row.id)
+      if (!owner) {
+        continue
+      }
+      const repo = findIndexedRepoOwnerForHost(repos, row.repoId, owner.hostId)
+      locations.set(row.id, { path: row.path })
+      const name = row.displayName || row.branch
+      add(
+        {
+          id: row.id,
+          ...owner,
+          label: repo && repo.displayName !== name ? `${repo.displayName} / ${name}` : name
+        },
+        !repo || Boolean(repo.hiddenAt) || row.isArchived || isWorktreeRetiredByRemoval(row)
+      )
+    }
+    const groupsById = Map.groupBy(groups, (group) => group.id)
+    const foldersByKey = new Map<string, (typeof folderWorkspaces)[number]>()
+    const catalog = { projectGroups: groups, restoredRuntimeHostIdByWorkspaceSessionKey: restored }
+    const folderCatalog = { projectGroups: groups, repos, folderWorkspaces }
+    for (const row of folderWorkspaces) {
+      const id = folderWorkspaceKey(row.id)
+      // Resolve each twin independently, without a temporary preference from the active pane.
+      const resolved = getResolvedExecutionHostIdForWorktree(
+        { ...catalog, folderWorkspaces: [row] },
+        id
+      )
+      const hostId = row.connectionId ? getRepoExecutionHostId(row) : resolved
+      const owner = { id, hostId: hostId ?? undefined, label: row.name }
+      const group = hostId
+        ? getPaneGroupName(row, groupsById.get(row.projectGroupId), hostId)
+        : undefined
+      locations.set(id, { path: row.folderPath, group })
+      foldersByKey.set(hostId ? getWorktreeHostIdentity(owner) : id, row)
+      add(
+        owner,
+        row.isArchived ||
+          !hostId ||
+          resolved !== hostId ||
+          selectFolderWorkspaceOnHost(folderCatalog, row.id, hostId) !== row
+      )
+    }
+    const owners = Array.from(byId.values())
+    disambiguateProjectPaneLabels(owners, locations)
+    return {
+      repos,
+      foldersByKey,
+      owners,
+      byId,
+      byKey: new Map<string, ProjectPaneOwner>(owners.map((o) => [getWorktreeHostIdentity(o), o]))
+    }
+  }, [worktreesByRepo, repos, groups, restored, folderWorkspaces, snapshot])
+}
+
+export function useProjectPanes(controller: TerminalWorkspaceStoreController) {
+  const { activeWorktreeId } = controller
+  const { repos, foldersByKey, owners, byId, byKey } = useOwners(controller)
+  const folderCatalogs = useAppStoreKey('folderWorkspaceCatalogByHost')
+  const removedRuntimeEnvironmentIds = useAppStoreKey('removedRuntimeEnvironmentIds')
+  const [stored, setStored] = useState(readProjectPanes)
+  const active = activeWorktreeId && byId.get(activeWorktreeId)
+  const enabled =
+    active &&
+    isMainWindow() &&
+    hasWindowOwnershipSnapshotHydrated() &&
+    controller.hydrationSucceeded &&
+    active.hostId === controller.activeWorktreeDeferralHostId &&
+    controller.workspaceSessionReady &&
+    controller.startupWorktreeRefreshCompleted &&
+    controller.activeView === 'terminal' &&
+    CSS.supports('position-anchor', '--project')
+  const retainWorktree: (
+    id: string,
+    host: NonNullable<ProjectPaneOwner['hostId']>,
+    ownerKey?: string
+  ) => boolean = useRetainProjectWorktree(Boolean(enabled && stored), repos)
+  // Pending hosts and host twins keep their saved slots without projecting a surface.
+  function retain(key: string, ownerKey?: string): boolean {
+    if (byKey.has(key)) {
+      return true
+    }
+    const host = getExecutionHostIdFromWorktreeHostIdentity(key)
+    const id = getWorktreeIdFromHostIdentity(key)
+    if (!host || !isWorkspaceOwnedByThisWindow(id, host)) {
+      return false
+    }
+    if (parseWorkspaceKey(id)?.type === 'folder') {
+      const folder = foldersByKey.get(key) ?? foldersByKey.get(id)
+      if (folder) {
+        return !folder.isArchived
+      }
+      const target = ipcOrRuntimeTargetForHostId(host)
+      const catalog = target && folderCatalogs[getRuntimeTargetHostId(target)]
+      return !catalog || !isHostCatalogIdentityCurrent({ removedRuntimeEnvironmentIds }, catalog)
+    }
+    return retainWorktree(id, host, ownerKey)
+  }
+  const next = enabled && stored ? selectProjectPane(stored, active, retain) : null
+  if (enabled && next !== stored) {
+    setStored(next)
+  }
+  const matches = useCallback(
+    (key: string, ownerKey?: string) => {
+      const owner = byKey.get(key)
+      return !!owner && owner.ownerKey === ownerKey
+    },
+    [byKey]
+  )
+  const panes = useMemo(
+    () => (next && active ? projectVisiblePanes(next, active, matches) : null),
+    [next, active, matches]
+  )
+  useLayoutEffect(() => {
+    if (enabled) {
+      saveProjectPanes(next)
+    }
+  }, [enabled, next])
+
+  const visible = useMemo(() => {
+    const result = new Map<string, ProjectPaneOwner>()
+    for (const key of collectTabGroupLayoutGroupIds(panes?.tree)) {
+      const owner = byKey.get(key)
+      if (owner) {
+        result.set(owner.id, owner)
+      }
+    }
+    return result
+  }, [panes?.tree, byKey])
+
+  useEffect(() => {
+    for (const id of visible.keys()) {
+      appStoreActions.ensureWorktreeRootGroup(id)
+    }
+  }, [visible])
+
+  function split(
+    sourceId: string,
+    targetId: string,
+    placement: NonNullable<ReturnType<typeof landingPlacement>>,
+    landingId?: string
+  ): void {
+    const source = byId.get(sourceId)
+    const target = byId.get(targetId)
+    if (
+      !enabled ||
+      !source ||
+      !target ||
+      source === target ||
+      (panes ? !visible.has(sourceId) : sourceId !== activeWorktreeId)
+    ) {
+      return
+    }
+    if (!activate(target)) {
+      return
+    }
+    if (landingId && !appStoreActions.closeEmptyGroup(sourceId, landingId)) {
+      return
+    }
+    if (visible.has(targetId)) {
+      return
+    }
+    setStored(splitProjectPane(next, source, target, placement))
+  }
+
+  function openLanding(worktreeId: string, groupId: string, targetId: string): void {
+    const state = useAppStore.getState()
+    const group = state.groupsByWorktree[worktreeId]?.find((item) => item.id === groupId)
+    const placement = landingPlacement(state.layoutByWorktree[worktreeId], groupId)
+    if (placement && isSplitLandingGroup(state, worktreeId, group)) {
+      split(worktreeId, targetId, placement, groupId)
+    }
+  }
+
+  const drop = useEffectEvent((event: Event) => {
+    if (!(event instanceof CustomEvent) || !event.detail) {
+      return
+    }
+    const { worktreeId, targetId, hostId, edge }: ProjectPaneDrop = event.detail
+    if (!['left', 'right', 'top', 'bottom'].includes(edge)) {
+      return
+    }
+    if ((hostId ?? 'local') !== byId.get(targetId)?.hostId) {
+      return
+    }
+    split(worktreeId, targetId, {
+      direction: edge === 'left' || edge === 'right' ? 'horizontal' : 'vertical',
+      position: edge === 'left' || edge === 'top' ? 'first' : 'second'
+    })
+  })
+  useEffect(() => {
+    window.addEventListener(PROJECT_PANE_DROP, drop)
+    return () => window.removeEventListener(PROJECT_PANE_DROP, drop)
+  }, [])
+
+  const close = useCallback(
+    (owner: ProjectPaneOwner): void => {
+      if (!panes || !next) {
+        return
+      }
+      const key = getWorktreeHostIdentity(owner)
+      const focused =
+        panes.focused === key ? findClosedGroupSuccessorId(panes.tree, key) : panes.focused
+      const successor = focused && byKey.get(focused)
+      if (!successor || !activate(successor)) {
+        return
+      }
+      const tree = removeGroupLayoutLeaf(next.tree, key)
+      setStored(tree?.type === 'split' ? { tree, focused } : null)
+    },
+    [panes, next, byKey]
+  )
+  function resize(path: string[], ratio: number): void {
+    setStored((current) => {
+      if (!current) {
+        return null
+      }
+      const retained = retainedSplitPath(current.tree, path, matches)
+      return retained
+        ? { ...current, tree: updateSplitRatio(current.tree, retained, ratio) }
+        : current
+    })
+  }
+  return {
+    tree: panes?.tree,
+    visible,
+    landing: enabled ? { owners, openLanding } : null,
+    activate,
+    close,
+    resize
+  }
+}

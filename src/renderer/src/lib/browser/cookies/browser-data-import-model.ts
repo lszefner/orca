@@ -101,9 +101,10 @@ export function defaultBrowserImportSourceOption(
   options: readonly BrowserImportSourceOption[],
   activeAccountEmail?: string | null
 ): BrowserImportSourceOption | null {
+  const dia = browsers.find((browser) => browser.family === 'dia')
   const targetAccount = normalizeAccountEmail(activeAccountEmail)
   if (targetAccount) {
-    for (const browser of browsers) {
+    for (const browser of dia ? [dia] : browsers) {
       let firstMatch: BrowserImportSourceOption | null = null
       for (const opt of options) {
         if (
@@ -124,7 +125,7 @@ export function defaultBrowserImportSourceOption(
       }
     }
   }
-  const first = browsers[0]
+  const first = dia ?? browsers[0]
   if (first?.selectedProfile) {
     const preferred = options.find(
       (opt) => opt.browserFamily === first.family && opt.profileDirectory === first.selectedProfile
@@ -141,7 +142,7 @@ export function effectiveImportCategories(
   browserFamily: string | null,
   cookiesOnlyRemote = false
 ): BrowserDataImportSelection {
-  if (cookiesOnlyRemote) {
+  if (cookiesOnlyRemote || browserFamily === 'dia') {
     return {
       passwords: false,
       cookies: selection.cookies,

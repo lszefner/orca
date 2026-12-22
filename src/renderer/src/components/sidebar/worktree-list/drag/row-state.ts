@@ -1,4 +1,5 @@
 import type { SidebarDragPreview } from '@/lib/dom/worktree-sidebar-pointer-drag-dom'
+import type { ProjectPaneDrop } from '@/components/terminal/workbench/project-panes'
 import type { DraggedWorktreeCopies } from './dragged-worktree-copies'
 import type { DragPointerSession } from './drag-pointer-match'
 import type { WorkspaceKanbanCardTrackedDropTarget } from '../../workspace-board/drag/workspace-kanban-card-pointer-drag-dom'
@@ -60,6 +61,8 @@ export type WorktreePointerDrag = DragPointerSession & {
   lifted?: SidebarDragPreview
   previewOffsetX: number
   previewOffsetY: number
+  canDropOnProjectPane?: boolean
+  projectPaneOwner?: { hostId: ProjectPaneDrop['hostId']; identity?: string }
   workspaceBoardDragPreviewRequested: boolean
   frameId: number | null
   reorderIntent: { dropIndex: number; pointerY: number; startedAt: number } | null

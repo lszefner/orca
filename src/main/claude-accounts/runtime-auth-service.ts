@@ -4,6 +4,10 @@ import { toWindowsWslPath } from '../../shared/file-access/wsl-paths'
 import { resolveLocalAccountRuntimeTarget } from '../../shared/agent-accounts/local-account-runtime'
 import { CLAUDE_ACCOUNT_NEEDS_SIGN_IN_MESSAGE } from '../../shared/agent-accounts/claude/claude-sign-in-link'
 import { errorMessage } from '../../shared/errors/error-message'
+import {
+  ClaudeProjectAccounts,
+  type ClaudeProjectAccountStore
+} from './profiles/routing/claude-project-accounts'
 import type { Store } from '../persistence/loading-store/store'
 import {
   deferUntilWslDistroRunning,
@@ -36,7 +40,7 @@ export class ClaudeRuntimeAuthService {
   private mutationQueue: Promise<unknown> = Promise.resolve()
 
   constructor(
-    private readonly store: Pick<Store, 'getSettings' | 'updateSettings'>,
+    private readonly store: ClaudeProjectAccountStore & Pick<Store, 'updateSettings'>,
     private readonly isDistroRunning: (distro: string) => Promise<boolean> = isWslDistroRunning
   ) {
     const args = { getSettings: () => store.getSettings(), dataRoot: this.dataRoot }
@@ -44,7 +48,10 @@ export class ClaudeRuntimeAuthService {
       ...args,
       saveAccounts: (accounts) => store.updateSettings({ claudeManagedAccounts: accounts })
     })
-    installClaudeProfileRouter(this.router)
+    installClaudeProfileRouter(
+      this.router,
+      new ClaudeProjectAccounts(this.dataRoot, store, this.router)
+    )
     installClaudeObservedConfigDirs(
       new ClaudeObservedConfigDirs(join(this.dataRoot, 'claude-observed-config-dirs.json'), () =>
         store.getSettings()

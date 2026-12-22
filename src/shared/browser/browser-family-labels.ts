@@ -2,6 +2,7 @@ export const BROWSER_FAMILY_LABELS: Record<string, string> = {
   chrome: 'Google Chrome',
   chromium: 'Chromium',
   comet: 'Comet',
+  dia: 'Dia',
   helium: 'Helium',
   vivaldi: 'Vivaldi',
   arc: 'Arc',
