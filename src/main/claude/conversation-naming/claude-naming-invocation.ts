@@ -24,6 +24,7 @@ export type ClaudeNamingInputs = {
   command: string
   cwd: string
   home: string
+  projectIdentity?: string
   env: Readonly<Record<string, string>>
   extraArgs: Readonly<Record<string, string | null>>
 }
@@ -103,6 +104,7 @@ export function claudeNamingLaunchInputs(launch: ClaudeStructuredLaunch): Claude
     delete env[key]
   }
   return {
+    projectIdentity: launch.accountRecipe?.projectIdentity,
     command: launch.pathToClaudeCodeExecutable,
     cwd: launch.cwd,
     home: resolve(launch.cwd, launch.claudeConfigDir),

@@ -23,14 +23,16 @@ import { relayedClaudeChildTree } from './claude-relayed-child-tree'
 import {
   claudeKeptLaunchOutgrown,
   claudeKeptLaunchSparesTasks,
-  feedClaudeKeptModeLines
+  feedClaudeKeptModeLines,
+  readKeptFrame,
+  type ClaudeKeptMode
 } from './claude-relay-kept-mode'
 import { createClaudeKeptLinePump } from './claude-kept-line-pump'
 import { relayWriteNeverReachedAgent } from './claude-relay-write-failure'
 import { isPlainRecord } from '../../../shared/validation/plain-record'
 
 /** Present on a connection to an agent that kept running while Orca was closed. */
-export type ClaudeKeptAgentRelay = {
+export type ClaudeKeptAgentRelay = ClaudeKeptMode & {
   /** Lets the kept output through once the chat can route it. */
   releaseOutput: () => void
   /** Background tasks open when the last app let go, and those that ended since: this app never
@@ -38,10 +40,6 @@ export type ClaudeKeptAgentRelay = {
   taskIds: readonly string[]
   /** False when no app handed the daemon its open work (a crash): the saved rows are the record. */
   workCarried: boolean
-  /** Claude's last reported mode as the daemon kept it, when it kept one. */
-  confirmedMode: string | null | undefined
-  /** It runs the user's own Claude settings, as launched: only then does that choice keep it. */
-  ownSettings: boolean
   /** Its launch declared per-task stops, so a turn interrupt spares its background tasks. */
   sparesTasks: boolean
   /** Reattached for a launch whose tools it lacks: a fresh agent is due once its replay is acked. */
@@ -85,17 +83,8 @@ function isKeptConnection(
 
 /** The kept agent's answer to the first app's `initialize`. */
 function keptInitialization(line: string | null): unknown {
-  if (line === null) {
-    return {}
-  }
-  try {
-    const message: unknown = JSON.parse(line)
-    const response =
-      isPlainRecord(message) && isPlainRecord(message.response) ? message.response : null
-    return response && 'response' in response ? response.response : {}
-  } catch {
-    return {}
-  }
+  const response = line && readKeptFrame(line)?.response
+  return isPlainRecord(response) && 'response' in response ? response.response : {}
 }
 
 /**
@@ -110,8 +99,13 @@ export function claudeChatConnectionOpener(
   /** App-bound grants and ephemeral runs end with this app, outside the daemon. */
   {
     appBoundGrants,
+    projectKeptPid,
     options
-  }: { appBoundGrants?: true; options?: { persistSession?: boolean } } = {}
+  }: {
+    appBoundGrants?: true
+    projectKeptPid?: number | null
+    options?: { persistSession?: boolean }
+  } = {}
 ): (
   launch: ClaudeStreamJsonLaunch,
   handlers: ClaudeStreamJsonConnectionHandlers
@@ -123,13 +117,19 @@ export function claudeChatConnectionOpener(
     traceRelayFallback('its session is ephemeral')
   }
   const appBound = appBoundGrants || ephemeral ? (true as const) : undefined
-  return async (launch, handlers) =>
+  return async (launch, handlers) => {
     // A kept agent is reattached whatever this launch's grants: it carries the ones it started with.
-    (await openKeptClaudeAgentConnection(chatKey, launch, handlers, appBound)) ??
-    (open ?? (await import('../claude-stream-json-connection')).openClaudeStreamJsonConnection)(
-      appBound ? launch : { ...launch, relayChatKey: chatKey },
-      handlers
-    )
+    const kept = await openKeptClaudeAgentConnection(chatKey, launch, handlers, appBound)
+    if (kept) {
+      return kept
+    }
+    if (projectKeptPid) {
+      throw new Error('The retained Claude process ended. Retry to verify a new launch.')
+    }
+    return (
+      open ?? (await import('../claude-stream-json-connection')).openClaudeStreamJsonConnection
+    )(appBound ? launch : { ...launch, relayChatKey: chatKey }, handlers)
+  }
 }
 
 /** Lines the SDK consumes itself and never yields as messages. */
@@ -204,13 +204,8 @@ export async function openKeptClaudeAgentConnection(
   })
   const inbox = createClaudeUserMessageQueue()
   const deliver = (line: string): void => {
-    let message: unknown
-    try {
-      message = JSON.parse(line)
-    } catch {
-      return
-    }
-    if (!isPlainRecord(message) || responder.observe(message) || keptQuery.observe(message)) {
+    const message = readKeptFrame(line)
+    if (!message || responder.observe(message) || keptQuery.observe(message)) {
       return
     }
     if (typeof message.type === 'string' && TRANSPORT_TYPES.has(message.type)) {

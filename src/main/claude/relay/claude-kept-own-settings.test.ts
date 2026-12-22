@@ -1,3 +1,4 @@
+import { ProviderRelayKeptState } from '../../daemon/provider-relay/provider-relay-kept-state'
 import { describe, expect, it } from 'vitest'
 import type { AgentChatPermissionChoice } from '../../../shared/agent-launch/permissions/agent-chat-permission-mode'
 import type { ClaudeSession } from '../structured/claude-structured-session-state'
@@ -24,27 +25,38 @@ function launchArgs(choice: AgentChatPermissionChoice): string[] {
 
 /** A reattach of an agent launched with `choice` whose settings default is `settings`, after the
  *  mode reports `reports`, as the daemon hands it back. */
-function reattach(choice: AgentChatPermissionChoice, settings: string, reports: string[]) {
+function reattach(
+  choice: AgentChatPermissionChoice,
+  settings: string,
+  reports: string[],
+  apiKeySource?: string,
+  replacement?: string
+) {
   const launched = claudeStructuredPermissionOptions(choice).permissionMode
   const init =
     choice === 'own' ? settings : choice === 'full-access' ? 'bypassPermissions' : launched
   const lines = [
-    JSON.stringify({ type: 'system', subtype: 'init', permissionMode: init }),
+    JSON.stringify({
+      type: 'system',
+      subtype: 'init',
+      permissionMode: init,
+      session_id: 's',
+      apiKeySource
+    }),
+    ...(replacement ? [replacement] : []),
     ...reports.map((mode) =>
       JSON.stringify({ type: 'system', subtype: 'status', status: null, permissionMode: mode })
     )
   ]
-  const [initMarker, reportMarker] = CLAUDE_RELAY_KEEP.lines
-  const kept = lines.map((_, index) => ({
-    name: `l:${index === 0 ? initMarker : reportMarker}`,
-    seq: index + 1
-  }))
-  // The daemon keeps only the latest line per marker.
-  const latest = kept.filter((_, index) => index === 0 || index === kept.length - 1)
+  const daemon = new ProviderRelayKeptState()
+  daemon.configure(claudeRelayKeepFor(launchArgs(choice)))
+  daemon.sendOnAttach = true
+  lines.forEach((line, index) => daemon.observeAgentLine({ seq: index + 1, line }))
+  const { records } = daemon.snapshot()
   // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the reader uses only attachResult and kept
   const child = {
-    attachResult: { kept: latest, launchNote: claudeRelayKeepFor(launchArgs(choice)).note },
-    kept: { lines: new Map(kept.map(({ seq }) => [seq, lines[seq - 1]])), drop: () => {} }
+    attachResult: daemon.attachDetails(lines.length),
+    kept: { lines: new Map(records.map(({ seq, line }) => [seq, line])), drop: () => {} }
   } as unknown as RelayedProviderChild
   const mode = feedClaudeKeptModeLines(child, undefined)
   return { mode, current: reports.at(-1) ?? init }
@@ -57,6 +69,26 @@ function sequences(length: number): string[][] {
 }
 
 describe('a kept Claude agent and "your Claude settings"', () => {
+  it('distinguishes a retained clean root init from a lost or superseded one', () => {
+    const auth = (source: string, replacement?: string) =>
+      reattach('own', 'default', ['plan'], source, replacement).mode.rootAuth
+    expect(auth('none')).toEqual({ sessionId: 's', externalApiKey: false })
+    expect(auth('apiKeyHelper')).toEqual({ sessionId: 's', externalApiKey: true })
+    const init = { type: 'system', subtype: 'init', session_id: 's' }
+    expect(
+      auth(
+        'none',
+        JSON.stringify({ ...init, apiKeySource: 'apiKeyHelper', pad: 'x'.repeat(1048576) })
+      )
+    ).toBeUndefined()
+    expect(
+      auth(
+        'apiKeyHelper',
+        JSON.stringify({ ...init, apiKeySource: 'none', parent_tool_use_id: 'child' })
+      )
+    ).toBeUndefined()
+  })
+
   it('keeps the agent only when it runs the mode its own settings gave it, else owes a fresh one', () => {
     for (const choice of LAUNCHES) {
       for (const settings of ['default', 'acceptEdits', 'bypassPermissions']) {

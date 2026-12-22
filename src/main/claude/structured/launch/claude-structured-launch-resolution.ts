@@ -1,3 +1,5 @@
+import { launchAccountFencedError } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
+import { claudeProjectLaunch } from './claude-project-launch'
 import { claudeBotSessionOptions } from './claude-bot-session-options'
 import { withSessionMcpToolsEnv } from '../../../mcp-servers/session-mcp-tools'
 import {
@@ -134,6 +136,7 @@ export function claudeStructuredLaunchPart(
     ) {
       throw new Error('claude durable resume identity changed before spawn')
     }
+    const project = await claudeProjectLaunch(record, keptAccountHome?.path)
     const fork = pendingAgentSessionRewindFork(record.rewind, head?.nativeId)
     const providerSessionId = fork
       ? fork.sessionId
@@ -156,9 +159,23 @@ export function claudeStructuredLaunchPart(
     const sources = await resolveClaudeChildEnvSources(envDeps)
     const followDesktopSelection =
       !keptAccountHome && (await followsDesktopClaudeSelection(sources.overlay))
-    const bound = basis.targetAccount
+    const target = basis.targetAccount
       ? await prepareClaudeTarget(router, basis, sources, !!keptAccountHome, followDesktopSelection)
       : undefined
+    const pinned = project.recipe
+    if (
+      pinned &&
+      target &&
+      (target.home !== pinned.home ||
+        target.route !== pinned.route ||
+        (target.route === 'managed' &&
+          pinned.route === 'managed' &&
+          target.accountId !== pinned.accountId) ||
+        (target.route === 'system' && target.configDir !== null))
+    ) {
+      throw launchAccountFencedError()
+    }
+    const bound = pinned ?? target
     const probeLaunch = await claudeAccountProbe(
       sources,
       cwd,
@@ -274,6 +291,7 @@ export function claudeStructuredLaunchPart(
         prefixArgs,
         account: accountRecipe.route === 'managed' ? 'managed' : 'system',
         accountRecipe,
+        ...project.checks,
         options: {
           ...CLAUDE_STRUCTURED_BASE_OPTIONS,
           ...permission,
@@ -313,7 +331,10 @@ export function claudeStructuredLaunchPart(
       },
       env: withSessionMcpToolsEnv(baseEnv, delivered),
       configDir: launchHome,
-      inheritedEnvToDelete: refused.envToDelete,
+      inheritedEnvToDelete:
+        project.recipe?.route === 'system'
+          ? [...refused.envToDelete, 'CLAUDE_CONFIG_DIR']
+          : refused.envToDelete,
       // The agent runtime follows Orca's CLI directory on PATH so another orca cannot shadow it.
       cliRuntimeCommand: command
     }

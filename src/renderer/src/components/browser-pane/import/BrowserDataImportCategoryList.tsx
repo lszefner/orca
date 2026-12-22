@@ -17,6 +17,7 @@ import { BROWSER_IMPORT_CATEGORY_ORDER } from '@/lib/browser/cookies/browser-dat
 type BrowserDataImportCategoryListProps = {
   idPrefix: string
   hasSource: boolean
+  cookiesOnlySource: boolean
   supportsChromium: boolean
   cookiesOnlyRemote: boolean
   cookiesHostLabel: string | null
@@ -32,6 +33,7 @@ type BrowserDataImportCategoryListProps = {
 export function BrowserDataImportCategoryList({
   idPrefix,
   hasSource,
+  cookiesOnlySource,
   supportsChromium,
   cookiesOnlyRemote,
   cookiesHostLabel,
@@ -53,6 +55,9 @@ export function BrowserDataImportCategoryList({
   return (
     <div className="rounded-xl border border-border/80 bg-card/60 divide-y divide-border/60">
       {BROWSER_IMPORT_CATEGORY_ORDER.map((category) => {
+        if (cookiesOnlySource && category !== 'cookies') {
+          return null
+        }
         const chromiumOnly = category === 'passwords' || category === 'extensions'
         const blockedByRemote = cookiesOnlyRemote && category !== 'cookies'
         const blockedByBrowser = Boolean(

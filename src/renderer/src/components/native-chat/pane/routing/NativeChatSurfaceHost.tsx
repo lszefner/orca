@@ -229,7 +229,9 @@ const EMPTY_ENTRIES: readonly ShownNativeChatSurfaceEntry[] = []
  * Short-circuits on keyed slice references with zero tab traversal on unrelated store writes,
  * and checks all legacy workspace-owner inputs whenever any shown tab lacks an executionHostId.
  */
-export function createNativeChatSurfaceEntriesSelector(): (
+export function createNativeChatSurfaceEntriesSelector(
+  paneWorktrees?: ReadonlyMap<string, unknown>
+): (
   state: ReturnType<typeof useAppStore.getState>,
   activeWorktreeId: string | null,
   isTerminalViewActive: boolean
@@ -268,7 +270,9 @@ export function createNativeChatSurfaceEntriesSelector(): (
     const pendingId = state.activePendingCreationId ?? null
     const pending = pendingId ? state.pendingWorktreeCreations[pendingId] : undefined
     const handoffWorktreeId =
-      pending?.chatInputHandedOff && pending.worktreeId ? pending.worktreeId : null
+      pending?.chatInputHandedOff && pending.worktreeId && !paneWorktrees?.has(pending.worktreeId)
+        ? pending.worktreeId
+        : null
     const hasDistinctHandoff = Boolean(handoffWorktreeId && handoffWorktreeId !== activeWorktreeId)
     const handoffTabs = hasDistinctHandoff
       ? (state.unifiedTabsByWorktree[handoffWorktreeId!] ?? EMPTY_UNIFIED_TABS)
@@ -369,12 +373,17 @@ export function createNativeChatSurfaceEntriesSelector(): (
  */
 export const NativeChatSurfaceHost = memo(function NativeChatSurfaceHost({
   activeWorktreeId,
-  isTerminalViewActive
+  isTerminalViewActive,
+  paneWorktrees
 }: {
   activeWorktreeId: string | null
   isTerminalViewActive: boolean
+  paneWorktrees: ReadonlyMap<string, unknown>
 }): React.JSX.Element {
-  const selectEntries = useMemo(() => createNativeChatSurfaceEntriesSelector(), [])
+  const selectEntries = useMemo(
+    () => createNativeChatSurfaceEntriesSelector(paneWorktrees),
+    [paneWorktrees]
+  )
   const shownEntries = useAppStore((state) =>
     selectEntries(state, activeWorktreeId, isTerminalViewActive)
   )

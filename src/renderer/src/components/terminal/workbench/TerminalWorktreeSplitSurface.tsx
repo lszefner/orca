@@ -1,3 +1,13 @@
+import {
+  isFocusKeepingPress,
+  keepFocusPressProps
+} from '@/lib/overlay-interaction/focus-keeping-press'
+import { X } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { useTranslate } from '@/i18n/use-translate'
+import { getWorktreeHostIdentity } from '../../../../../shared/worktree/host-qualified-identity'
+import { ProjectPaneFocusContext, type ProjectPaneOwner } from './project-panes'
+import { projectAnchor } from './ProjectPaneFrames'
 import React from 'react'
 import type { TabGroupLayoutNode } from '../../../../../shared/workspace-layout/tab-groups/tab-types'
 import type { ActivityTerminalPortalTarget } from '../../activity/terminal-portal/activity-terminal-portal'
@@ -19,6 +29,9 @@ import type { TerminalPrewarmStage } from '../worktree-prewarm/terminal-worktree
 
 export const WorktreeSplitSurface = React.memo(function WorktreeSplitSurface({
   worktreeId,
+  project,
+  activateProject,
+  closeProject,
   worktreePath,
   layout,
   focusedGroupId,
@@ -33,6 +46,9 @@ export const WorktreeSplitSurface = React.memo(function WorktreeSplitSurface({
   activationDeferredMountTabIds
 }: {
   worktreeId: string
+  project?: ProjectPaneOwner
+  activateProject: (owner: ProjectPaneOwner) => boolean
+  closeProject: (owner: ProjectPaneOwner) => void
   worktreePath: string
   layout: TabGroupLayoutNode
   focusedGroupId?: string
@@ -69,11 +85,48 @@ export const WorktreeSplitSurface = React.memo(function WorktreeSplitSurface({
     needsBrowserGuestPaint
   })
 
-  return (
+  const t = useTranslate()
+  const focus = React.useMemo(
+    () =>
+      project
+        ? { focused: Boolean(focusedGroupId), activate: () => activateProject(project) }
+        : null,
+    [project, focusedGroupId, activateProject]
+  )
+  function activate(event: React.SyntheticEvent): void {
+    if (focus && !focus.activate()) {
+      event.stopPropagation()
+      event.preventDefault()
+    }
+  }
+  const surface = (
     <div
+      style={
+        project
+          ? {
+              positionAnchor: projectAnchor(getWorktreeHostIdentity(project)),
+              top: 'anchor(top)',
+              left: 'anchor(left)',
+              width: 'anchor-size(width)',
+              height: 'anchor-size(height)'
+            }
+          : undefined
+      }
+      onPointerDownCapture={
+        focus
+          ? (event) => {
+              if (!isFocusKeepingPress(event.target, event.button)) {
+                activate(event)
+              }
+            }
+          : undefined
+      }
+      onFocusCapture={focus ? activate : undefined}
       className={
         isVisible
-          ? 'absolute inset-0 flex'
+          ? project
+            ? 'absolute flex flex-col overflow-hidden'
+            : 'absolute inset-0 flex'
           : shouldKeepPaintable
             ? 'absolute inset-0 flex opacity-0 pointer-events-none'
             : 'absolute inset-0 hidden'
@@ -82,6 +135,29 @@ export const WorktreeSplitSurface = React.memo(function WorktreeSplitSurface({
       aria-hidden={!isVisible}
       data-workspace-surface-id={worktreeId}
     >
+      {project ? (
+        <div className="flex h-pane-card-header shrink-0 items-center gap-1 border-b border-border bg-background px-1">
+          <Button
+            type="button"
+            variant={focus?.focused ? 'ghost-inset' : 'ghost-muted-inset'}
+            size="xs"
+            className="min-w-0 flex-1 justify-start"
+            onClick={() => activateProject(project)}
+          >
+            <span className="truncate">{project.label}</span>
+          </Button>
+          <Button
+            type="button"
+            variant="ghost-muted-inset"
+            size="icon-xs"
+            {...keepFocusPressProps}
+            aria-label={t('components.tabGroup.splitPaneLanding.closePane', 'Close pane')}
+            onClick={() => closeProject(project)}
+          >
+            <X className="size-3" />
+          </Button>
+        </div>
+      ) : null}
       {surfaceReleased ? null : (
         <TabGroupSplitLayout
           layout={layout}
@@ -108,8 +184,10 @@ export const WorktreeSplitSurface = React.memo(function WorktreeSplitSurface({
           needsBrowserGuestPaint
         })}
         mountEmulatorOverlay={isVisible || !hasPendingBackgroundMounts}
-        useWindowChatSurface
+        ownsNativeChatToggleShortcut={focus?.focused ?? true}
+        useWindowChatSurface={!project}
       />
     </div>
   )
+  return <ProjectPaneFocusContext value={focus}>{surface}</ProjectPaneFocusContext>
 })
