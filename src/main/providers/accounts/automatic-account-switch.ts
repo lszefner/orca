@@ -1,3 +1,4 @@
+import { unprotectedClaudeCuts } from '../../claude-accounts/profiles/routing/claude-project-accounts'
 import type { OrderedAccountProvider } from '../../../shared/agent-accounts/provider-account-order'
 import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
 import {
@@ -112,6 +113,7 @@ export async function switchAccountAfterLimit(
     provider === 'claude'
       ? (p: string) => timed(hasClaudeNonSubscriptionSettingsEnv(p)).then((r) => !r.ok || r.value)
       : undefined
+  cuts = provider === 'claude' ? await unprotectedClaudeCuts(cuts) : cuts
   settings = await recordManagedSourceCooldowns(provider, cuts, after, now, accounts, isCurrent, {
     ...deps,
     skipHome

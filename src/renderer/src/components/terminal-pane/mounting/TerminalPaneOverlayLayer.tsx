@@ -1,4 +1,5 @@
-import { memo, useCallback, useLayoutEffect, useMemo } from 'react'
+import { memo, useCallback, useContext, useLayoutEffect, useMemo } from 'react'
+import { ProjectPaneFocusContext } from '@/components/terminal/workbench/project-panes'
 import { createWorktreePanePrewarm } from '@/lib/pane-manager/terminal-rendering/pane-webgl-prewarm'
 import { useShallow } from '@/store/shallow'
 import type { Tab, TabGroup } from '../../../../../shared/workspace-layout/tab-groups/tab-types'
@@ -88,7 +89,9 @@ const TerminalPaneOverlayLayer = memo(function TerminalPaneOverlayLayer({
   const focusGroup = appStoreActions.focusGroup
   const consumeSuppressedPtyExit = appStoreActions.consumeSuppressedPtyExit
 
-  useNativeChatToggleShortcut(worktreeId, isWorktreeActive && ownsNativeChatToggleShortcut)
+  const projectPane = useContext(ProjectPaneFocusContext)
+  const isFocused = isWorktreeActive && (projectPane?.focused ?? true)
+  useNativeChatToggleShortcut(worktreeId, isFocused && ownsNativeChatToggleShortcut)
 
   const captureEmptiedReaction = useCallback(
     () => captureWorkspaceEmptiedReaction(worktreeId),
@@ -96,8 +99,13 @@ const TerminalPaneOverlayLayer = memo(function TerminalPaneOverlayLayer({
   )
 
   const focusOwningGroup = useCallback(
-    (groupId: string) => focusGroup(worktreeId, groupId),
-    [focusGroup, worktreeId]
+    (groupId: string) => {
+      if (projectPane && !projectPane.activate()) {
+        return
+      }
+      focusGroup(worktreeId, groupId)
+    },
+    [focusGroup, projectPane, worktreeId]
   )
 
   const groupActiveTabById = useMemo(() => {
@@ -218,7 +226,7 @@ const TerminalPaneOverlayLayer = memo(function TerminalPaneOverlayLayer({
             </RetainedPaneHost>
           ) : null
         }
-        const isActive = Boolean(isVisible && assignment?.groupId === activeGroupId)
+        const isActive = isFocused && isVisible && assignment?.groupId === activeGroupId
         const activityTerminalPortal = findActivityTerminalPortal(activityTerminalPortals, {
           worktreeId,
           tabId: terminalTab.id

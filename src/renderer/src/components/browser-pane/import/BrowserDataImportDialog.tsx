@@ -100,7 +100,14 @@ function BrowserDataImportDialogOpen({
     propBrowsers ? true : detectedBrowsersLoaded
   )
   const activeProfileAccount = useAppStore(resolveActiveOrcaProfileAccountEmail)
-  const detectedBrowsers = propBrowsers ?? storeBrowsers ?? EMPTY_BROWSERS
+  const availableBrowsers = propBrowsers ?? storeBrowsers ?? EMPTY_BROWSERS
+  const detectedBrowsers = useMemo(
+    () =>
+      initialCategories?.cookies === false
+        ? availableBrowsers.filter((browser) => browser.family !== 'dia')
+        : availableBrowsers,
+    [availableBrowsers, initialCategories?.cookies]
+  )
   const detectedBrowsersLoaded = propLoaded ?? storeLoaded
 
   const route = pageRoute && pageRoute.kind !== 'local' ? pageRoute : destinationRoute
@@ -308,6 +315,7 @@ function BrowserDataImportDialogOpen({
               <BrowserDataImportCategoryList
                 idPrefix={idPrefix}
                 hasSource={Boolean(selectedOption)}
+                cookiesOnlySource={selectedOption?.browserFamily === 'dia'}
                 supportsChromium={supportsChromium}
                 cookiesOnlyRemote={cookiesOnlyRemote}
                 cookiesHostLabel={remoteHostLabel}
