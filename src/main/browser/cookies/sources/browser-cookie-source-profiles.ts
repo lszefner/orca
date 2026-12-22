@@ -144,6 +144,18 @@ export const CHROMIUM_BROWSERS: ChromiumBrowserDef[] = [
   }
 ]
 
+// Keep cookie-only sources out of the password, history and extension import allowlist.
+export const CHROMIUM_COOKIE_BROWSERS: ChromiumBrowserDef[] = [
+  {
+    family: 'dia',
+    label: 'Dia',
+    keychainService: 'Dia Safe Storage',
+    keychainAccount: 'Dia',
+    macRoot: 'Dia/User Data'
+  },
+  ...CHROMIUM_BROWSERS
+]
+
 export async function browserRootPath(def: ChromiumBrowserDef): Promise<string | null> {
   if (process.platform === 'darwin') {
     if (!def.macRoot) {

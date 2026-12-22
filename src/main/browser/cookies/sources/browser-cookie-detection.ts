@@ -1,7 +1,7 @@
 import { access, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
-  CHROMIUM_BROWSERS,
+  CHROMIUM_COOKIE_BROWSERS,
   browserRootPath,
   discoverChromiumProfiles,
   discoverFirefoxProfiles,
@@ -108,11 +108,8 @@ export async function detectSafari(): Promise<DetectedBrowser | null> {
 
 async function resolveChromiumCookiesPathAsync(profileDir: string): Promise<string | null> {
   for (const candidate of [join(profileDir, 'Network', 'Cookies'), join(profileDir, 'Cookies')]) {
-    try {
-      await access(candidate)
+    if (await hasRegularFile(candidate)) {
       return candidate
-    } catch {
-      /* try next candidate */
     }
   }
   return null
@@ -144,21 +141,22 @@ function pickPreferredEntry<T extends { profile: { directory: string } }>(
 }
 
 async function detectChromiumBrowser(
-  browser: (typeof CHROMIUM_BROWSERS)[number],
+  browser: (typeof CHROMIUM_COOKIE_BROWSERS)[number],
   options?: { requireCookies?: boolean }
 ): Promise<DetectedBrowser | null> {
   const root = await browserRootPath(browser)
   if (!root) {
     return null
   }
-  const requireCookies = options?.requireCookies !== false
+  const cookiesOnly = browser.family === 'dia'
+  const requireCookies = cookiesOnly || options?.requireCookies !== false
   const { profiles: candidates, preferredDirectories } = discoverChromiumProfiles(root)
   const probed = await Promise.all(
     candidates.map(async (profile) => {
       const profileDir = join(root, profile.directory)
       const [cookiesPath, hasLoginData, hasOtherData] = await Promise.all([
         resolveChromiumCookiesPathAsync(profileDir),
-        hasAnyFileAsync(profileDir, ['Login Data', 'Login Data For Account']),
+        cookiesOnly ? false : hasAnyFileAsync(profileDir, ['Login Data', 'Login Data For Account']),
         requireCookies
           ? Promise.resolve(false)
           : hasAnyFileAsync(profileDir, ['History', 'Preferences', 'Secure Preferences'])
@@ -209,13 +207,13 @@ export async function detectInstalledBrowserByFamily(
   if (family === 'safari') {
     return detectSafari()
   }
-  const chromium = CHROMIUM_BROWSERS.find((browser) => browser.family === family)
+  const chromium = CHROMIUM_COOKIE_BROWSERS.find((browser) => browser.family === family)
   return chromium ? detectChromiumBrowser(chromium, options) : null
 }
 
 export async function detectInstalledBrowsers(): Promise<DetectedBrowser[]> {
   const detected: DetectedBrowser[] = []
-  for (const browser of CHROMIUM_BROWSERS) {
+  for (const browser of CHROMIUM_COOKIE_BROWSERS) {
     const found = await detectChromiumBrowser(browser)
     if (found) {
       detected.push(found)
@@ -262,7 +260,7 @@ export async function selectBrowserProfile(
     return { ...browser, cookiesPath, selectedProfile: profileDirectory }
   }
 
-  const browserDef = CHROMIUM_BROWSERS.find((b) => b.family === browser.family)
+  const browserDef = CHROMIUM_COOKIE_BROWSERS.find((b) => b.family === browser.family)
   if (!browserDef) {
     return null
   }
@@ -273,7 +271,7 @@ export async function selectBrowserProfile(
   const profileDir = join(root, profileDirectory)
   const cookiesPath = await resolveChromiumCookiesPathAsync(profileDir)
   if (!cookiesPath) {
-    if (requireCookies) {
+    if (requireCookies || browser.family === 'dia') {
       return null
     }
     try {

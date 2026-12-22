@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import type { ClaudeProjectAccounts } from './claude-project-accounts'
 import { isDirectory } from '../claude-profile-homes'
 // Keep the router setup graph out of scan workers.
 import type { ClaudeProfileRouter } from './claude-profile-router'
@@ -7,10 +8,19 @@ import type { ClaudeAccountSelectionTarget } from '../../selection/runtime-selec
 import type { ClaudeObservedConfigDirs } from './claude-observed-config-dirs'
 
 let installed: ClaudeProfileRouter | undefined
+let installedProjects: ClaudeProjectAccounts | undefined
 
 /** Installed only in the desktop process. */
-export function installClaudeProfileRouter(router: ClaudeProfileRouter | undefined): void {
+export function installClaudeProfileRouter(
+  router: ClaudeProfileRouter | undefined,
+  projects?: ClaudeProjectAccounts
+): void {
   installed = router
+  installedProjects = projects
+}
+
+export function getClaudeProjectAccounts(): ClaudeProjectAccounts | undefined {
+  return installedProjects
 }
 
 export function getClaudeProfileRouter(): ClaudeProfileRouter | undefined {

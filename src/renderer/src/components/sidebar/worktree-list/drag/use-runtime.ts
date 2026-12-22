@@ -69,7 +69,7 @@ export function useWorktreeDragRuntime(args: {
   const nativeAutoscrollFrameIdRef = useRef<number | null>(null)
   const nativeAutoscrollLastFrameTimeRef = useRef<number | null>(null)
   const nativeLatestPointRef = useRef<WorktreeSidebarDragPoint | null>(null)
-  const suppressWorktreeClickUntilRef = useRef(0)
+  const suppressedPointerIdsRef = useRef<number[]>([])
   const windowDropRef = useRef<WindowDrop | null>(null)
 
   const cancelWorktreePointerAutoscroll = useCallback(() => {
@@ -101,6 +101,13 @@ export function useWorktreeDragRuntime(args: {
       }
       if (drag.frameId !== null) {
         window.cancelAnimationFrame(drag.frameId)
+      }
+      if (drag.active) {
+        // Escape can end the drag long before the press produces its click.
+        suppressedPointerIdsRef.current = [drag.pointerId]
+        if (drag.aliasedPointerId !== null) {
+          suppressedPointerIdsRef.current.push(drag.aliasedPointerId)
+        }
       }
       drag.preview?.remove()
       worktreePointerDragRef.current = null
@@ -198,7 +205,7 @@ export function useWorktreeDragRuntime(args: {
       nativeAutoscrollFrameIdRef,
       nativeAutoscrollLastFrameTimeRef,
       nativeLatestPointRef,
-      suppressWorktreeClickUntilRef,
+      suppressedPointerIdsRef,
       cancelWorktreePointerAutoscroll,
       cancelWorktreeNativeAutoscroll,
       clearWorktreeDrag,
