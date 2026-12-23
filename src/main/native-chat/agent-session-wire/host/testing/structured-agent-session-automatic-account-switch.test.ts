@@ -193,6 +193,16 @@ it('switches immediately on a chain-0 cut with unknown destination, never re-fir
     launchEnv = {}
     now += 300_001
 
+    settings = {
+      ...settings,
+      claudeWorkspaceAccountRouting: { root, workAccountId: 'current', personalAccountId: 'next' }
+    }
+    await host.usageLimitContinue.tick()
+    expect(switches).toEqual([])
+    expect(settings.accountCooldowns?.claude).toBeUndefined()
+    settings = { ...settings, claudeWorkspaceAccountRouting: undefined }
+    now += 300_001
+
     // Busy account mutation or lost race before/after saveState: rolls back persisted cooldown.
     accountQueueIdle = false
     await host.usageLimitContinue.tick()

@@ -6,6 +6,10 @@ import { structuredAgentConfiguredArgs } from '../../../native-chat/agent-launch
 import { agentWorkspaceTrustDecisionForWorkspace } from '../../../agent-launch/trust/agent-workspace-trust-spawn'
 import { OrcaRuntimeWithStructuredSessionCliWriterHost } from './structured-session-cli-writer-host'
 import type { AgentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+import { agentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
+import { acquiredAgentSessionAccount } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
+import { getClaudeProfileRouter } from '../../../claude-accounts/profiles/routing/claude-profile-installed-router'
+import { CLAUDE_STRUCTURED_AGENT } from '../../../claude/structured/claude-structured-agent-definition'
 import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import { normalizeCodexRuntimeSelection } from '../../../codex-accounts/account-management/runtime-selection'
 import { agentSessionRefusalError } from '../../../../shared/agent-session/failures/agent-session-wire-refusals'
@@ -67,6 +71,15 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     purpose: 'read' | 'identity' = 'read'
   ): Promise<AgentSessionAccountHome | null> {
     const { provider, location } = record
+    if (provider === 'claude') {
+      const recipe = getClaudeProfileRouter()?.workspaceAccountForSession(
+        location.workspaceId,
+        acquiredAgentSessionAccount(record)?.recipe
+      )
+      if (recipe) {
+        return agentSessionAccountHome(CLAUDE_STRUCTURED_AGENT, recipe.home)
+      }
+    }
     const metadata = structuredAgentRuntimeMetadata(provider)
     // A chat with no conversation yet starts wherever the selection now points (its catalog read).
     const beforeFirstTurn =

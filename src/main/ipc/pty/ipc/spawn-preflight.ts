@@ -10,7 +10,12 @@ import { getProvider } from '../provider/registry'
 import { resolvePtySpawnStartupTarget } from '../host-env/spawn-startup-target'
 import type { PtyIpcSpawnState } from './spawn-state'
 import { localPtySpawnCwd } from '../host-env/spawn-cwd'
+import { resolveEarlyPaneKey } from './spawn-begin'
 import { getConnectionExecutionHostId } from '../../../../shared/execution-host/execution-host'
+import {
+  claudeWorkspacePtyEnv,
+  savedClaudeWorkspaceTerminal
+} from '../host-env/claude-workspace-env'
 
 export async function preparePtyIpcSpawnPreflight(ctx: PtyIpcSpawnState): Promise<void> {
   const args = ctx.args
@@ -82,7 +87,9 @@ export async function preparePtyIpcSpawnPreflight(ctx: PtyIpcSpawnState): Promis
       }
     }
   }
-  ctx.isClaudeLaunch = !ctx.preAdoptedStablePane && isClaudeLaunchCommand(args.command)
+  ctx.isClaudeLaunch =
+    !ctx.preAdoptedStablePane &&
+    (args.launchAgent === 'claude' || isClaudeLaunchCommand(args.command))
   // Stable caller IDs preserve reconnect state; failure cleanup must remove only IDs minted by this request.
   const target = await resolvePtySpawnStartupTarget({
     worktreeId: args.worktreeId,
@@ -118,9 +125,36 @@ export async function preparePtyIpcSpawnPreflight(ctx: PtyIpcSpawnState): Promis
   ctx.wslHoldReadAnchor = target.wslHoldReadAnchor
   ctx.codexSelectionTarget = target.codexSelectionTarget
   ctx.spawnTiming.mark('preflight')
-  args.env = withClaudeProfileTerminalEnv(args.env, ctx.codexSelectionTarget)
+  const workspaceEnv =
+    !ctx.preAdoptedStablePane && !args.connectionId && ctx.codexSelectionTarget.runtime !== 'wsl'
+      ? await claudeWorkspacePtyEnv({
+          workspaceId: args.worktreeId,
+          cwd: ctx.cwd,
+          command: args.command,
+          env: args.env,
+          cli: ctx.isClaudeLaunch,
+          resume: ctx.isClaudeLaunch ? args.resumeProviderSession : undefined,
+          launchConfig: args.launchConfig,
+          saved:
+            args.sessionId || args.resumeProviderSession
+              ? savedClaudeWorkspaceTerminal(
+                  ctx.deps.store,
+                  args.worktreeId,
+                  args.resumeProviderSession,
+                  resolveEarlyPaneKey(args)
+                )
+              : undefined
+        })
+      : undefined
+  args.env = workspaceEnv?.env ?? withClaudeProfileTerminalEnv(args.env, ctx.codexSelectionTarget)
+  if (workspaceEnv?.launchConfig) {
+    args.launchConfig = workspaceEnv.launchConfig
+  }
+  if (workspaceEnv?.system) {
+    args.envToDelete = [...(args.envToDelete ?? []), 'CLAUDE_CONFIG_DIR']
+  }
   ctx.claudeAuth =
-    ctx.isClaudeLaunch && ctx.deps.prepareClaudeAuth
+    !workspaceEnv && ctx.isClaudeLaunch && ctx.deps.prepareClaudeAuth
       ? await ctx.deps.prepareClaudeAuth(ctx.codexSelectionTarget)
       : null
   ctx.spawnTiming.mark('auth')

@@ -44,7 +44,12 @@ export async function runFolderWorkspaceTitleAutoRename(
   if (resolved.kind === 'outcome') {
     return { outcome: resolved.outcome, settles: false }
   }
-  const target = await resolveGenerationTarget(folderPath, resolvedParams.params.agentId, deps)
+  const target = await resolveGenerationTarget(
+    folderPath,
+    resolvedParams.params.agentId,
+    deps,
+    worktreeId
+  )
   if (!target) {
     deps.setRenameError(worktreeId, WORKSPACE_NAME_ENVIRONMENT_FAILED_HEADLINE)
     return failed('could not prepare generation environment', false)

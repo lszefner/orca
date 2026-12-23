@@ -24,6 +24,7 @@ import type {
   ClaudeHostRunningSessionsMove
 } from '../../../../shared/agent-accounts/managed-account-types'
 import type { RuntimePtyWorktreeRecord } from '../../terminal/records/runtime-terminal-state-records'
+import { CLAUDE_WORKSPACE_IDENTITY_ENV } from '../../../../shared/agent-accounts/claude/claude-profile-routing'
 
 type ClaudePane = {
   pty: RuntimePtyWorktreeRecord
@@ -132,6 +133,12 @@ export abstract class OrcaRuntimeWithClaudeRunningPaneAccountMove extends OrcaRu
     let notMoved = 0
     let canRestart = 0
     for (const pane of panes) {
+      if (
+        settings?.claudeWorkspaceAccountRouting ||
+        pane.pty.launchConfig?.agentEnv[CLAUDE_WORKSPACE_IDENTITY_ENV]
+      ) {
+        continue
+      }
       if (onlyPtyIds && !onlyPtyIds.has(pane.pty.ptyId)) {
         continue
       }

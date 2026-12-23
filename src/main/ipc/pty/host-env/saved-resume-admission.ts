@@ -19,6 +19,7 @@ import { agentHookServer } from '../../../agent-hooks/server/agent-hook-server'
 // oxfmt-ignore
 import { LOCAL_EXECUTION_HOST_ID, type ExecutionHostId } from '../../../../shared/execution-host/execution-host'
 import type { WorkspaceSessionState } from '../../../../shared/workspace-session/workspace-session-state-types'
+import { CLAUDE_WORKSPACE_IDENTITY_ENV } from '../../../../shared/agent-accounts/claude/claude-profile-routing'
 import {
   keysMayMatch,
   terminalConversationKey
@@ -89,7 +90,8 @@ export async function admitColdRestoreReattach(
     | undefined,
   result: { coldRestore?: unknown; isReattach?: boolean },
   pane: { paneKey: string | null; saved: SleepingAgentSessionRecord | undefined },
-  wslDistro: string | null
+  wslDistro: string | null,
+  claudeWorkspaceIdentity?: string
 ): Promise<ResumeSpawnAdmission | null> {
   const { paneKey, saved } = pane
   if (!runtime || !result.coldRestore || result.isReattach || !paneKey || wslDistro !== null) {
@@ -113,6 +115,15 @@ export async function admitColdRestoreReattach(
       : [])
   ]
   const [first] = resumes
+  if (
+    first?.agent === 'claude' &&
+    (claudeWorkspaceIdentity !== undefined ||
+      saved?.launchConfig?.agentEnv[CLAUDE_WORKSPACE_IDENTITY_ENV]) &&
+    (saved?.providerSession.id !== first.providerSession.id ||
+      saved.launchConfig?.agentEnv[CLAUDE_WORKSPACE_IDENTITY_ENV] !== claudeWorkspaceIdentity)
+  ) {
+    return { verdict: 'unverifiable', refused: first }
+  }
   return first ? judgeResumes(runtime, [first]) : null
 }
 

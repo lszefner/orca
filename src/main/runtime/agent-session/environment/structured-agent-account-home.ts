@@ -17,6 +17,7 @@ import { join } from 'node:path'
 export type StructuredClaudeAccountHomeDeps = {
   launchEnv: NodeJS.ProcessEnv
   wslDistro: string | null
+  workspaceId?: string
   /** `identity` names the selected account before its folder exists; the default checks availability. */
   purpose?: 'identity'
   getClaudeConfigDirectory: (
@@ -29,6 +30,10 @@ export async function resolveStructuredClaudeAccountHomePath(
 ): Promise<string> {
   // Why only an account: System default keeps the launch-env and configured homes below.
   const router = deps.wslDistro ? undefined : getClaudeProfileRouter()
+  const workspaceAccount = router?.workspaceAccountId(deps.workspaceId)
+  if (router && workspaceAccount !== undefined) {
+    return router.workspaceAccountRecipe(workspaceAccount).home
+  }
   const accountHome = router
     ? await claudeRoutedHomeAsync(router, deps.purpose === 'identity' ? 'identity' : 'checked')
     : null

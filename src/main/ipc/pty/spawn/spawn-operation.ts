@@ -22,6 +22,7 @@ import { physicalWorkspaceOf } from '../../../../shared/workspace/identity/perso
 import { listOfPty } from '../../../runtime/terminal/records/runtime-terminal-state-records'
 import { parsePaneKey } from '../../../../shared/workspace-layout/stable-pane-id'
 import { releaseStoppedPaneBinding } from '../pane/pane-owner-replacement'
+import { CLAUDE_WORKSPACE_IDENTITY_ENV } from '../../../../shared/agent-accounts/claude/claude-profile-routing'
 import {
   admitColdRestoreReattach,
   captureSavedResumeCleanup,
@@ -140,7 +141,8 @@ export async function runPtySpawn<State extends PtySpawnOperationState>(
           paneKey: facts.savedResumePaneKey ?? null,
           saved: savedResumeRecord(ctx.deps.store, facts.savedResumePaneKey ?? null)
         },
-        ctx.expectedWslDistro
+        ctx.expectedWslDistro,
+        ctx.spawnOptions.env?.[CLAUDE_WORKSPACE_IDENTITY_ENV]
       )
       await captureSavedResumeCleanup(
         runtime,

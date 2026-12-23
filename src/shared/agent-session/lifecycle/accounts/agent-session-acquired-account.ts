@@ -23,10 +23,24 @@ export const claudeAccountRecipeSchema = lazyZodSchema(() =>
           .min(1)
           .max(512)
           .regex(/^[a-zA-Z0-9_-]+$/),
-        home: path
+        home: path,
+        workspaceIdentity: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional()
       })
       .strict(),
-    z.object({ route: z.literal('system'), home: path, configDir: path.nullable() }).strict()
+    z
+      .object({
+        route: z.literal('system'),
+        home: path,
+        configDir: path.nullable(),
+        workspaceIdentity: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional()
+      })
+      .strict()
   ])
 )
 export type ClaudeAccountRecipe = z.infer<typeof claudeAccountRecipeSchema>

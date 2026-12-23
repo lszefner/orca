@@ -197,6 +197,10 @@ export function claudeDispatchInvokesSlashCommand(content: readonly unknown[]): 
   return claudeDispatchPrompt(content)?.startsWith('/') === true
 }
 
+export function claudeDispatchChangesAccountOrHistory(content: readonly unknown[]): boolean {
+  return /^\/(?:login|logout|resume)(?:\s|$)/i.test(claudeDispatchPrompt(content) ?? '')
+}
+
 // Claude's rename command and its built-in `/name` alias; command names are case-sensitive.
 const CLAUDE_RENAME_COMMAND = /^\/(?:rename|name)(?:\s|$)/
 

@@ -14,6 +14,7 @@ import type { ClaudeDispatchWaiter } from '../claude-structured-dispatch-state'
 import type { ClaudeSession } from '../claude-structured-session-state'
 import type { ClaudeLateDispatchSettlement } from '../turns/claude-replay-turn-resolution'
 import {
+  claudeDispatchChangesAccountOrHistory,
   claudeDispatchContentKey,
   claudeDispatchContentRejection,
   claudeDispatchInvokesSlashCommand,
@@ -48,6 +49,7 @@ import {
   StructuredAgentSessionInputNotAdmitted,
   type StructuredAgentSessionAdmitFreshInput
 } from '../../../native-chat/agent-session-wire/delivery/structured-agent-session-input-admission'
+import { getClaudeProfileRouter } from '../../../claude-accounts/profiles/routing/claude-profile-installed-router'
 
 const MAX_ACTIVE_DISPATCH_WAITERS = 64
 
@@ -144,6 +146,35 @@ export async function dispatchClaudeTurn(
     content = await claudeDispatchMessageContent(input.body)
   } catch (error) {
     return { state: 'rejected', ...claudeDispatchContentRejection(error) }
+  }
+  const { workspaceAuthentication: auth, workspaceId } = session.initialization
+  try {
+    if (auth) {
+      if (claudeDispatchChangesAccountOrHistory(content)) {
+        throw new Error(
+          'Use Orca’s account settings and saved-session resume for this project chat.'
+        )
+      }
+      if ((await auth.verify()) !== auth.startupIdentity) {
+        throw new Error('Restore the original Claude sign-in to continue this project chat.')
+      }
+    } else if (getClaudeProfileRouter()?.workspaceAccountId(workspaceId) !== undefined) {
+      throw new Error(
+        'This chat has no verified project account. Start a new Claude chat for the project.'
+      )
+    }
+  } catch (error) {
+    return {
+      state: 'rejected',
+      ...claudeDispatchRejection(
+        agentSessionFailureFact('providerRejected', {
+          detail: providerDiagnostic(
+            error instanceof Error ? error.message : 'Orca could not verify the project account.',
+            'person'
+          )
+        })
+      )
+    }
   }
   if (session.dispatchWaiters.length >= MAX_ACTIVE_DISPATCH_WAITERS) {
     return { state: 'rejected', ...claudeDispatchRejection(agentSessionFailureFact('queueFull')) }

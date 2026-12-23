@@ -77,6 +77,10 @@ export function claudeSessionInitialization(input: {
     ...(facts ? { facts } : {}),
     account: launch.account,
     ...(launch.accountRecipe ? { accountRecipe: launch.accountRecipe } : {}),
+    ...(launch.workspaceAuthentication
+      ? { workspaceAuthentication: launch.workspaceAuthentication }
+      : {}),
+    workspaceId: launch.workspaceId,
     resumesTranscript: launch.resumesTranscript,
     claudeConfigDir: launch.claudeConfigDir,
     cwd: launch.cwd,
@@ -132,6 +136,10 @@ export function createClaudeSessionPublication(input: {
       process: input.process,
       acquisitionGeneration,
       ...(input.launch.accountRecipe ? { accountRecipe: input.launch.accountRecipe } : {}),
+      ...(input.launch.accountRecipe?.route === 'managed' &&
+      input.launch.accountRecipe.workspaceIdentity
+        ? { launchedAccountId: input.launch.accountRecipe.accountId }
+        : {}),
       accountHome: agentSessionAccountHome(CLAUDE_STRUCTURED_AGENT, input.launch.claudeConfigDir)
     },
     session: {

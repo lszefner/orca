@@ -3,15 +3,22 @@ import type { ClaudeProfileRouter } from '../../../claude-accounts/profiles/rout
 import { applyClaudeEnvPatch } from '../../../claude-accounts/runtime-auth/environment'
 import { claudeConfigDirEnvPatch } from './claude-config-dir-pin'
 import { resolveStructuredClaudeAccountHomePath } from '../../../runtime/agent-session/environment/structured-agent-account-home'
+import { pinClaudeWorkspaceAccount } from '../../../claude-accounts/runtime-auth/claude-workspace-auth'
 
 /** The account a launch runs under is the current selection; the receipt records what it used. */
 export async function prepareClaudeLaunchAccount(
   router: ClaudeProfileRouter | undefined,
   env: Record<string, string>,
-  recordHome: string
+  recordHome: string,
+  workspaceRecipe?: ClaudeAccountRecipe
 ): Promise<ClaudeAccountRecipe> {
   if (!router) {
     return { route: 'system', home: recordHome, configDir: env.CLAUDE_CONFIG_DIR ?? null }
+  }
+  if (workspaceRecipe) {
+    await router.prepareWorkspaceLaunch(workspaceRecipe)
+    pinClaudeWorkspaceAccount(env, workspaceRecipe)
+    return workspaceRecipe
   }
   const preparation = await router.prepareLaunch()
   const home =
@@ -33,8 +40,14 @@ export async function prepareClaudeLaunchAccount(
 export async function withClaudeLaunchAccountPin(
   router: ClaudeProfileRouter | undefined,
   env: Record<string, string>,
-  recordHome: string
+  recordHome: string,
+  workspaceRecipe?: ClaudeAccountRecipe
 ): Promise<Record<string, string>> {
+  if (workspaceRecipe) {
+    const pinned = { ...env }
+    pinClaudeWorkspaceAccount(pinned, workspaceRecipe)
+    return pinned
+  }
   const home = router
     ? await resolveStructuredClaudeAccountHomePath({
         launchEnv: env,

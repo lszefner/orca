@@ -7,12 +7,46 @@ import {
   CLAUDE_MANAGED_HOOK_COMMAND_PATTERN
 } from '../../../agent-hook-listener/providers/claude/claude-hook-plugin'
 
+import {
+  CLAUDE_WORKSPACE_AUTH_ENV_VARS,
+  CLAUDE_WORKSPACE_CONFIG_DIR_ENV,
+  CLAUDE_WORKSPACE_IDENTITY_ENV,
+  CLAUDE_WORKSPACE_RESUME_ID_ENV,
+  CLAUDE_WORKSPACE_VERIFY_NODE_ENV
+} from '../../../agent-accounts/claude/claude-profile-routing'
+
+const workspaceAuthError =
+  'Claude could not use this project account. Check its sign-in and authentication settings.'
+const verifyWorkspaceAccount = `
+try {
+  const { ${CLAUDE_WORKSPACE_RESUME_ID_ENV}: resume, ${CLAUDE_WORKSPACE_IDENTITY_ENV}: expected, ELECTRON_RUN_AS_NODE, ...env } = process.env;
+  const args = process.argv.slice(1);
+  let resumed = false;
+  for (let i = 0; i < args.length && args[i] !== "--"; i++) {
+    const arg = args[i];
+    if (/^(--(settings|setting-sources|continue)(=|$)|--resume=|-r.+|-c(=|$))/.test(arg)) process.exit(1);
+    if (arg === "--resume" || arg === "-r") {
+      if (resumed || !resume || args[++i] !== resume) process.exit(1);
+      resumed = true;
+    }
+  }
+  const { stdout, status } = require("node:child_process").spawnSync("claude", ["auth", "status"], { env, encoding: "utf8", timeout: 5000 });
+  const { authMethod, apiProvider, email, orgId } = JSON.parse(stdout);
+  const identity = [email, orgId].map(value => value.trim().toLowerCase());
+  const hash = require("node:crypto").createHash("sha256").update(JSON.stringify(identity)).digest("hex");
+  if (status === 0 && authMethod === "claude.ai" && apiProvider === "firstParty" && identity.every(Boolean) && hash === expected) process.exit(0);
+} catch {}
+process.exit(1)`
+
+const posixVerifierEnv = '-u NODE_OPTIONS -u NODE_REPL_EXTERNAL_MODULE -u NODE_PATH'
+const posixAccountVerifier = `ELECTRON_RUN_AS_NODE=1 "$${CLAUDE_WORKSPACE_VERIFY_NODE_ENV}" -e '${verifyWorkspaceAccount}' --`
+
 /** Re-read account selection on every launch in Orca-routed panes with a real claude binary. Missing/empty pointer restores the user’s config; another pane override wins. Create account homes without a login silently and preserve Anthropic auth. Refuse nonabsolute pointers rather than run under the wrong account. */
 export function getPosixClaudeShellFunction(): string {
   return `__orca_claude_binary="$(unalias claude 2>/dev/null || :; command -v claude 2>/dev/null || :)"
 # Why typeset -f: a user's own claude function wins; command -v prints its bare name, which -x tests against the cwd.
 if ! typeset -f claude >/dev/null 2>&1 && [[ -n "\${__orca_claude_binary:-}" && -x "\${__orca_claude_binary}" ]] &&
-   [[ -n "\${ORCA_CLAUDE_PROFILE_POINTER:-}" || -n "\${${CLAUDE_HOOK_PLUGIN_DIR_ENV}:-}" || "\${${ORCA_IMAGE_PROTOCOL_ENV}:-}" == '${ORCA_IMAGE_PROTOCOL_VALUE}' ]]; then
+   [[ -n "\${ORCA_CLAUDE_PROFILE_POINTER:-}" || -n "\${${CLAUDE_WORKSPACE_CONFIG_DIR_ENV}:-}" || -n "\${${CLAUDE_HOOK_PLUGIN_DIR_ENV}:-}" || "\${${ORCA_IMAGE_PROTOCOL_ENV}:-}" == '${ORCA_IMAGE_PROTOCOL_VALUE}' ]]; then
   # Why: a config folder Orca never hooked gets Orca's hooks from its plugin; one already carrying them would post twice.
   function __orca_claude_hook_plugin {
     local __orca_plugin="\${${CLAUDE_HOOK_PLUGIN_DIR_ENV}:-}" __orca_sep=':'
@@ -29,6 +63,23 @@ if ! typeset -f claude >/dev/null 2>&1 && [[ -n "\${__orca_claude_binary:-}" && 
     local __orca_claude_home __orca_claude_pointer="\${ORCA_CLAUDE_PROFILE_POINTER:-}" __orca_claude_plugins
     if [[ "\${${ORCA_IMAGE_PROTOCOL_ENV}:-}" == '${ORCA_IMAGE_PROTOCOL_VALUE}' && -z "\${CLAUDE_CODE_FORCE_TERMINAL_IMAGES+x}" ]]; then
       local -x CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1
+    fi
+    if [ -n "\${${CLAUDE_WORKSPACE_CONFIG_DIR_ENV}:-}" ]; then
+      local __orca_bound="$${CLAUDE_WORKSPACE_CONFIG_DIR_ENV}"
+      local -a __orca_bound_env
+      if [ "$__orca_bound" = system ]; then
+        __orca_bound_env=(-u CLAUDE_CONFIG_DIR)
+      else
+        __orca_bound_env=("CLAUDE_CONFIG_DIR=$__orca_bound")
+      fi
+      if { [ "$__orca_bound" != system ] && [ ! -d "$__orca_bound" ]; } || [ -n "${CLAUDE_WORKSPACE_AUTH_ENV_VARS.map((key) => '\${' + key + ':-}').join('')}" ] ||
+        ! command env ${posixVerifierEnv} "\${__orca_bound_env[@]}" ${posixAccountVerifier} "$@"; then
+        echo '${workspaceAuthError}' >&2
+        return 1
+      fi
+      __orca_claude_hook_plugin "$__orca_bound"
+      if [ -n "$__orca_claude_plugins" ]; then local -x CLAUDE_CODE_PLUGIN_DIRS="$__orca_claude_plugins"; fi
+      command env "\${__orca_bound_env[@]}" claude "$@"; return
     fi
     if [ -z "$__orca_claude_pointer" ]; then
       __orca_claude_hook_plugin "\${CLAUDE_CONFIG_DIR:-}"
@@ -68,7 +119,7 @@ unset __orca_claude_binary
 export function getFishClaudeShellFunction(): string {
   return `
 set -l __orca_claude_type (type -t claude 2>/dev/null)
-if test "$__orca_claude_type" = file; and begin; test -n "$ORCA_CLAUDE_PROFILE_POINTER"; or test -n "$${CLAUDE_HOOK_PLUGIN_DIR_ENV}"; or test "$${ORCA_IMAGE_PROTOCOL_ENV}" = '${ORCA_IMAGE_PROTOCOL_VALUE}'; end
+if test "$__orca_claude_type" = file; and begin; test -n "$ORCA_CLAUDE_PROFILE_POINTER"; or test -n "$${CLAUDE_WORKSPACE_CONFIG_DIR_ENV}"; or test -n "$${CLAUDE_HOOK_PLUGIN_DIR_ENV}"; or test "$${ORCA_IMAGE_PROTOCOL_ENV}" = '${ORCA_IMAGE_PROTOCOL_VALUE}'; end
   # Why: a config folder Orca never hooked gets Orca's hooks from its plugin; one already carrying them would post twice.
   function __orca_claude_hook_plugin
     set -l plugin "$${CLAUDE_HOOK_PLUGIN_DIR_ENV}"
@@ -82,6 +133,25 @@ if test "$__orca_claude_type" = file; and begin; test -n "$ORCA_CLAUDE_PROFILE_P
   end
   function claude
     test "$${ORCA_IMAGE_PROTOCOL_ENV}" = '${ORCA_IMAGE_PROTOCOL_VALUE}'; and not set -q CLAUDE_CODE_FORCE_TERMINAL_IMAGES; and set -lx CLAUDE_CODE_FORCE_TERMINAL_IMAGES 1
+    if test -n "$${CLAUDE_WORKSPACE_CONFIG_DIR_ENV}"
+      set -l bound "$${CLAUDE_WORKSPACE_CONFIG_DIR_ENV}"
+      set -l auth_env "CLAUDE_CONFIG_DIR=$bound"
+      if test "$bound" = system
+        set auth_env -u CLAUDE_CONFIG_DIR
+      end
+      if begin; test "$bound" != system; and not test -d "$bound"; end; or test -n "${CLAUDE_WORKSPACE_AUTH_ENV_VARS.map((key) => '$' + key).join('')}"
+        echo '${workspaceAuthError}' >&2
+        return 1
+      end
+      if not command env ${posixVerifierEnv} $auth_env ${posixAccountVerifier} $argv
+        echo '${workspaceAuthError}' >&2
+        return 1
+      end
+      set -l plugins (__orca_claude_hook_plugin "$bound")
+      test -n "$plugins"; and set -lx CLAUDE_CODE_PLUGIN_DIRS "$plugins"
+      command env $auth_env claude $argv
+      return $status
+    end
     if test -z "$ORCA_CLAUDE_PROFILE_POINTER"
       set -l plugins (__orca_claude_hook_plugin "$CLAUDE_CONFIG_DIR")
       test -n "$plugins"; and set -lx CLAUDE_CODE_PLUGIN_DIRS "$plugins"
@@ -123,7 +193,7 @@ set -e __orca_claude_type
 
 export function getPowerShellClaudeShellFunction(): string {
   return `$orcaClaudeCommand = Get-Command claude -ErrorAction SilentlyContinue | Select-Object -First 1
-if (($env:ORCA_CLAUDE_PROFILE_POINTER -or $env:${CLAUDE_HOOK_PLUGIN_DIR_ENV} -or $env:${ORCA_IMAGE_PROTOCOL_ENV} -ceq '${ORCA_IMAGE_PROTOCOL_VALUE}') -and $orcaClaudeCommand -and
+if (($env:ORCA_CLAUDE_PROFILE_POINTER -or $env:${CLAUDE_WORKSPACE_CONFIG_DIR_ENV} -or $env:${CLAUDE_HOOK_PLUGIN_DIR_ENV} -or $env:${ORCA_IMAGE_PROTOCOL_ENV} -ceq '${ORCA_IMAGE_PROTOCOL_VALUE}') -and $orcaClaudeCommand -and
     $orcaClaudeCommand.CommandType -in @("Application", "ExternalScript")) {
 function Global:claude {
     $names = @('CLAUDE_CONFIG_DIR', 'ORCA_CLAUDE_INJECTED_CONFIG_DIR', 'CLAUDE_CODE_FORCE_TERMINAL_IMAGES', 'CLAUDE_CODE_PLUGIN_DIRS')
@@ -139,7 +209,37 @@ function Global:claude {
         }
         # Why the separator swap: Windows names one folder with either separator.
         $own = ("$env:ORCA_CLAUDE_USER_CONFIG_DIR" -replace '/', '\\').TrimEnd('\\')
-        if (-not $env:ORCA_CLAUDE_PROFILE_POINTER -or (
+        if ($env:${CLAUDE_WORKSPACE_CONFIG_DIR_ENV}) {
+            $bound = $env:${CLAUDE_WORKSPACE_CONFIG_DIR_ENV}
+            if ($bound -eq 'system') { Remove-Item Env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue }
+            else { $env:CLAUDE_CONFIG_DIR = $bound }
+            $binary = Get-Command claude -CommandType Application,ExternalScript -ErrorAction Stop | Select-Object -First 1
+            $resumeSeen = $false
+            for ($i = 0; $i -lt $args.Count -and $args[$i] -ne '--'; $i++) {
+                if ($args[$i] -cmatch '^(-r|--resume)$') {
+                    $i++
+                    if ($resumeSeen -or -not $env:${CLAUDE_WORKSPACE_RESUME_ID_ENV} -or
+                        $args[$i] -cne $env:${CLAUDE_WORKSPACE_RESUME_ID_ENV}) { throw '${workspaceAuthError}' }
+                    $resumeSeen = $true
+                } elseif ($args[$i] -cmatch '^(--(settings|setting-sources|continue)(=|$)|--resume=|-r.+|-c(=|$))') {
+                    throw '${workspaceAuthError}'
+                }
+            }
+            if (($bound -ne 'system' -and -not (Test-Path -LiteralPath $bound -PathType Container)) -or
+                (${CLAUDE_WORKSPACE_AUTH_ENV_VARS.map((key) => '$env:' + key).join(' -or ')})) {
+                throw '${workspaceAuthError}'
+            }
+            $account = & $binary.Source auth status 2>$null | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0 -or $account.authMethod -ne 'claude.ai' -or
+                $account.apiProvider -ne 'firstParty' -or -not $account.email -or -not $account.orgId) {
+                throw '${workspaceAuthError}'
+            }
+            $identity = ConvertTo-Json -Compress -InputObject @($account.email.Trim().ToLowerInvariant(), $account.orgId.Trim().ToLowerInvariant())
+            $sha256 = [Security.Cryptography.SHA256]::Create()
+            try { $hash = [BitConverter]::ToString($sha256.ComputeHash([Text.Encoding]::UTF8.GetBytes($identity))).Replace('-', '') }
+            finally { $sha256.Dispose() }
+            if ($hash -ne $env:${CLAUDE_WORKSPACE_IDENTITY_ENV}) { throw '${workspaceAuthError}' }
+        } elseif (-not $env:ORCA_CLAUDE_PROFILE_POINTER -or (
             $env:CLAUDE_CONFIG_DIR -and $env:CLAUDE_CONFIG_DIR -ne $env:ORCA_CLAUDE_INJECTED_CONFIG_DIR -and
             (-not $own -or ("$env:CLAUDE_CONFIG_DIR" -replace '/', '\\').TrimEnd('\\') -ne $own))) {
             # A value set in this pane, other than the user's own, wins.

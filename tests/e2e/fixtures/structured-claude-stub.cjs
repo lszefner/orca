@@ -4,10 +4,40 @@ const { randomUUID } = require('node:crypto')
 const fs = require('node:fs')
 
 const [launchLog, ...args] = process.argv.slice(2)
-fs.appendFileSync(launchLog, `${JSON.stringify({ pid: process.pid, args })}\n`)
+const workspaceProfile = process.env.ORCA_E2E_CLAUDE_ACCOUNT_ROUTING_FIXTURE
+  ? process.env.CLAUDE_CONFIG_DIR
+    ? 'personal'
+    : 'work'
+  : null
+fs.appendFileSync(
+  launchLog,
+  `${JSON.stringify({ pid: process.pid, args, ...(workspaceProfile ? { workspaceProfile } : {}) })}\n`
+)
+
+if (workspaceProfile && args[0] === 'auth' && args[1] === 'status') {
+  process.stdout.write(
+    JSON.stringify({
+      loggedIn: true,
+      authMethod: 'claude.ai',
+      apiProvider: 'firstParty',
+      email: `${workspaceProfile}@example.test`,
+      orgId: workspaceProfile,
+      orgName: workspaceProfile,
+      configDirectory:
+        process.env.CLAUDE_CONFIG_DIR || require('node:path').join(process.env.HOME, '.claude')
+    })
+  )
+  process.exit(0)
+}
 
 if (args.includes('--version') || args.includes('-v')) {
   process.stdout.write('2.1.280 (Claude Code)\n')
+  process.exit(0)
+}
+
+if (workspaceProfile && !args.includes('stream-json') && !args.includes('-p')) {
+  fs.appendFileSync(launchLog, `${JSON.stringify({ terminalProfile: workspaceProfile })}\n`)
+  process.stdout.write(`Terminal fixture ran under the ${workspaceProfile} profile.\n`)
   process.exit(0)
 }
 
@@ -25,7 +55,13 @@ const write = (frame) => process.stdout.write(`${JSON.stringify(frame)}\n`)
 const initializeResponse = {
   commands: [],
   models: [{ value: 'default', displayName: 'Default', description: '' }],
-  account: {},
+  account: workspaceProfile
+    ? {
+        email: `${workspaceProfile}@example.test`,
+        organization: workspaceProfile,
+        apiProvider: 'firstParty'
+      }
+    : {},
   output_style: 'default',
   available_output_styles: ['default']
 }
@@ -240,7 +276,11 @@ function startTurn(frame) {
   }
   const slow = prompt.includes('slow')
   const pluginUi = prompt.includes('plugin-ui')
-  const replyText = prompt.includes('long-reply') ? longReply() : 'Stub reply.'
+  const replyText = workspaceProfile
+    ? `Reply from ${workspaceProfile} profile.`
+    : prompt.includes('long-reply')
+      ? longReply()
+      : 'Stub reply.'
   if (prompt.includes('plugin-focus')) {
     write({
       type: 'system',

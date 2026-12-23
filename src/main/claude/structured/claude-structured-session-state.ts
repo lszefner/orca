@@ -203,6 +203,8 @@ export type ClaudeSession = {
     proof: ClaudeInitProof
     account: ClaudeStructuredLaunch['account']
     accountRecipe?: ClaudeStructuredLaunch['accountRecipe']
+    workspaceAuthentication?: ClaudeStructuredLaunch['workspaceAuthentication']
+    workspaceId?: string
     resumesTranscript: boolean
     /** The account home the child writes its transcript in, pinned at launch. */
     claudeConfigDir: string

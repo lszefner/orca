@@ -1,6 +1,7 @@
 import type { ClaudeLateDispatchOutcome } from '../claude-structured-dispatch-state'
 import type { AgentSessionAcquisition } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter'
 import { claudeChatConnectionOpener } from '../../relay/claude-kept-agent-connection'
+import { assertClaudeWorkspaceInitialization } from '../../../claude-accounts/runtime-auth/claude-workspace-auth'
 import { claudeLaunchPermissions } from '../permissions/claude-structured-inbound-control'
 import * as replay from '../turns/claude-replay-turn-resolution'
 import { claudeFrameSendFacts } from '../turns/claude-command-lifecycle'
@@ -221,6 +222,14 @@ export async function acquireClaudeSession({
       )
     )
     attempt.connection = connection
+    if (launch.workspaceAuthentication) {
+      const initialization = await connection.initializationResult()
+      assertClaudeWorkspaceInitialization(
+        initialization,
+        launch.workspaceAuthentication.startupIdentity
+      )
+      acquisitions.assertCurrent(sessionId, attempt)
+    }
     naming?.attach(connection)
     unbindReadingControl = journal.bindClaudeConnectionJournalControls(
       input.events,

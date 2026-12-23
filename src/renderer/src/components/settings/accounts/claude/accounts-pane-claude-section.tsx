@@ -13,6 +13,7 @@ import { Label } from '../../../ui/label'
 import { ClaudeIcon } from '../../../status-bar/accounts/provider-icons'
 import { SearchableSetting } from '../../section-layout/SearchableSetting'
 import { ClaudeOAuthUsageSetting } from './claude-oauth-usage-setting'
+import { ClaudeWorkspaceAccountSetting } from './claude-workspace-account-setting'
 import { RunningSessionSwitchSetting } from '../running-session-switch-setting'
 import { claudeAccountSwitchCopy } from '@/lib/provider-accounts/account-switch-copy'
 import type { AccountsPaneSectionModel } from '../accounts-pane-types'
@@ -122,7 +123,7 @@ export function renderClaudeAccountsSection(
           title={t('auto.components.settings.AccountsPane.89b9a151c3', 'Claude accounts')}
           description={t(
             'accounts.claude.profileSwitching',
-            'Switching applies to the next Claude you start in any tab.'
+            'Switching applies to the next Claude you start without an assigned project account.'
           )}
           keywords={['claude', 'account', 'rate limit', 'status bar', 'quota']}
           className="space-y-3 py-3"
@@ -299,6 +300,13 @@ export function renderClaudeAccountsSection(
             />
           </div>
         </SearchableSetting>
+        {!isRemoteAccountScope && accountRuntime.runtime === 'host' && (
+          <ClaudeWorkspaceAccountSetting
+            key={JSON.stringify(settings.claudeWorkspaceAccountRouting)}
+            model={model}
+            t={t}
+          />
+        )}
         {isRemoteAccountScope ? null : (
           <ClaudeOAuthUsageSetting
             settings={settings}

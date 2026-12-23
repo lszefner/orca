@@ -21,6 +21,7 @@ import {
 } from './claude-pane-inventory'
 import type { RuntimeClientTarget } from '../../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import type { ClaudeManagedAccount } from '../../../../../../shared/agent-accounts/managed-account-types'
+import { CLAUDE_WORKSPACE_IDENTITY_ENV } from '../../../../../../shared/agent-accounts/claude/claude-profile-routing'
 
 export type { ClaudeSessionMoveCandidate } from './claude-pane-inventory'
 
@@ -178,6 +179,20 @@ export async function findClaudeSwitchSessions(args: {
     hooksEnabled: isAgentStatusHooksEnabledForAgent(state.settings, 'claude')
   }
   const scanned = [...localClaudePanes(state, args.owner, args.target)].flatMap((pane) => {
+    const paneKey = makePaneKey(pane.tabId, pane.leafId)
+    if (
+      pane.inLane &&
+      hostSwitch &&
+      (state.settings?.claudeWorkspaceAccountRouting ||
+        state.agentLaunchConfigByPaneKey[paneKey]?.launchConfig.agentEnv[
+          CLAUDE_WORKSPACE_IDENTITY_ENV
+        ] ||
+        state.sleepingAgentSessionsByPaneKey[paneKey]?.launchConfig?.agentEnv[
+          CLAUDE_WORKSPACE_IDENTITY_ENV
+        ])
+    ) {
+      return []
+    }
     const row = scanPane(pane, scanArgs)
     return row ? [row] : []
   })

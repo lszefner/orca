@@ -1,6 +1,14 @@
 import { claudeBotSessionOptions } from './claude-bot-session-options'
 import { withSessionMcpToolsEnv } from '../../../mcp-servers/session-mcp-tools'
-import type { ClaudeAccountRecipe } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
+import {
+  acquiredAgentSessionAccount,
+  type ClaudeAccountRecipe
+} from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
+import {
+  assertClaudeWorkspaceAuth,
+  assertClaudeWorkspaceCliAccount
+} from '../../../claude-accounts/runtime-auth/claude-workspace-auth'
+import { AgentSessionPreSpawnError } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
 import { prepareClaudeLaunchAccount, withClaudeLaunchAccountPin } from './claude-launch-account'
 import { assertStructuredAgentResolutionCurrent } from '../../../native-chat/agent-launch/structured-agent-command-resolution'
 import { activeProviderContext } from '../../../../shared/agent-session/conversation-context/agent-session-provider-context'
@@ -95,7 +103,9 @@ export type ClaudeStructuredLaunch = {
   env?: Record<string, string>
   envToDelete?: readonly string[]
   claudeConfigDir: string
+  workspaceId?: string
   accountRecipe?: ClaudeAccountRecipe
+  workspaceAuthentication?: { startupIdentity: string; verify: () => Promise<string> }
   providerSessionId: string
   /** The previous head leaf, carried into the publication link; never a resume argument. */
   resumeLeafUuid: string | null
@@ -167,8 +177,21 @@ export function claudeStructuredLaunchPart(
     const accountHome =
       keptClaudeAgentAccountHome(record) ?? requireLegacyAgentSessionAccountHome(record.accountHome)
     const router = getClaudeProfileRouter()
+    const previousRecipe = acquiredAgentSessionAccount(record)?.recipe
+    const workspaceRecipe = router?.workspaceAccountForSession(
+      record.location.workspaceId,
+      previousRecipe
+    )
     const active = activeProviderContext(record)
     const head = active.head?.handle ?? null
+    if (workspaceRecipe && head && !previousRecipe?.workspaceIdentity) {
+      throw new AgentSessionPreSpawnError(
+        new Error(
+          'This conversation has no verified Claude account. Start a new chat for the project account.'
+        ),
+        { reason: 'historyInOtherAccount' }
+      )
+    }
     if (
       head &&
       (!identity.providerHandle ||
@@ -203,7 +226,7 @@ export function claudeStructuredLaunchPart(
       command: sources.command,
       prefixArgs: sources.prefixArgs,
       cwd,
-      env: await withClaudeLaunchAccountPin(router, probeEnv, accountHome.path)
+      env: await withClaudeLaunchAccountPin(router, probeEnv, accountHome.path, workspaceRecipe)
     }
     const launchFlags = resolveClaudeLaunchFlags(
       { ...deps, prepareVisuals: basis.visuals },
@@ -262,8 +285,25 @@ export function claudeStructuredLaunchPart(
       sources,
       { runtimeOnPath: false }
     )
-    const accountRecipe = await prepareClaudeLaunchAccount(router, baseEnv, accountHome.path)
+    const accountRecipe = await prepareClaudeLaunchAccount(
+      router,
+      baseEnv,
+      accountHome.path,
+      workspaceRecipe
+    )
     const launchHome = accountRecipe.home
+    let workspaceAuthentication: ClaudeStructuredLaunch['workspaceAuthentication']
+    if (workspaceRecipe) {
+      if (sources.configuredProgram) {
+        throw new Error('Use the standard Claude Code command to launch with a project account.')
+      }
+      const verify = async (): Promise<string> => {
+        router?.assertWorkspaceAccount(workspaceRecipe)
+        assertClaudeWorkspaceAuth(baseEnv, launchHome, cwd, [...prefixArgs, ...launchArgs])
+        return assertClaudeWorkspaceCliAccount(command, cwd, baseEnv, workspaceRecipe)
+      }
+      workspaceAuthentication = { startupIdentity: await verify(), verify }
+    }
     // Read the config of the account directory the spawn pins, as session acquisition does.
     const launchEnv = { ...baseEnv, ...claudeConfigDirEnvPatch(launchHome, { env: baseEnv }) }
     const chromeArgs = await claudeInChromeDefaultArgs(launchEnv, [...prefixArgs, ...launchArgs])
@@ -289,6 +329,7 @@ export function claudeStructuredLaunchPart(
         prefixArgs,
         account: accountRecipe.route === 'managed' ? 'managed' : 'system',
         accountRecipe,
+        ...(workspaceAuthentication ? { workspaceAuthentication } : {}),
         options: {
           ...CLAUDE_STRUCTURED_BASE_OPTIONS,
           ...permission,
@@ -308,6 +349,7 @@ export function claudeStructuredLaunchPart(
             : { sessionId: providerSessionId, ...(fork ? claudeRewindForkOptions(fork) : {}) })
         },
         claudeConfigDir: launchHome,
+        workspaceId: record.location.workspaceId,
         providerSessionId,
         resumeLeafUuid: resumesTranscript ? leafUuid : null,
         resumesTranscript,

@@ -48,6 +48,16 @@ import {
   type ClaudeFolderLogin
 } from '../../sign-in/claude-account-folder'
 import { resolveLoginShellEnvironment } from '../../../startup/shell-environment/login-shell-environment'
+import {
+  CLAUDE_WORKSPACE_SYSTEM_ACCOUNT,
+  claudeWorkspaceAccountId,
+  claudeWorkspaceIdentity,
+  type ClaudeWorkspaceAccountStore
+} from '../../selection/claude-workspace-account'
+import { claudeAccountIdentityKey } from '../../../../shared/claude-account-identity'
+import type { ClaudeAccountRecipe } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
+
+const WORKSPACE_ACCOUNT_SIGN_IN = 'Sign in to the configured Claude account in Accounts settings.'
 
 export type ClaudeProfileRouterSettings = Pick<
   GlobalSettings,
@@ -56,6 +66,7 @@ export type ClaudeProfileRouterSettings = Pick<
   | 'activeClaudeManagedAccountIdsByRuntime'
   | 'agentStatusHooksEnabled'
   | 'disabledTuiAgents'
+  | 'claudeWorkspaceAccountRouting'
 >
 
 /** Mirror the settings selection to a pointer file for Claude in existing terminals. */
@@ -73,6 +84,7 @@ export class ClaudeProfileRouter {
       env?: NodeJS.ProcessEnv
       runSetup?: typeof runClaudeProfileSetupInWorker
       refreshWaitMs?: number
+      workspaceStore?: ClaudeWorkspaceAccountStore
     }
   ) {
     this.pointerPath = join(args.dataRoot, 'claude-profiles', 'selected-host')
@@ -198,6 +210,112 @@ export class ClaudeProfileRouter {
 
   accountHome(accountId: string): string {
     return this.describe(accountId).home
+  }
+
+  workspaceAccountId(workspaceId: string | null | undefined): string | undefined {
+    return claudeWorkspaceAccountId(
+      this.args.getSettings().claudeWorkspaceAccountRouting,
+      this.args.workspaceStore,
+      workspaceId
+    )
+  }
+
+  async prepareWorkspaceLaunch(recipe: ClaudeAccountRecipe): Promise<void> {
+    if (recipe.route === 'managed') {
+      await this.prepareAccount(recipe.accountId)
+    }
+    this.assertWorkspaceAccount(recipe)
+  }
+
+  workspaceAccountEnrollment(accountId: string): {
+    recipe: ClaudeAccountRecipe
+    login: ClaudeFolderLogin
+  } {
+    if (accountId === CLAUDE_WORKSPACE_SYSTEM_ACCOUNT) {
+      const login = readClaudeFolderLogin(claudeStateFile(undefined, this.userHome))
+      const workspaceIdentity = claudeWorkspaceIdentity(login?.email, login?.organizationUuid)
+      if (!login || !workspaceIdentity) {
+        throw new Error('Orca could not verify the current System Default Claude subscription.')
+      }
+      return {
+        recipe: {
+          route: 'system',
+          home: resolveClaudeDefaultHome(this.userHome),
+          configDir: null,
+          workspaceIdentity
+        },
+        login
+      }
+    }
+    const saved = this.savedAccount(accountId)
+    if (!saved || saved.managedAuthRuntime === 'wsl') {
+      throw new Error('Choose an available local Claude account in Accounts settings.')
+    }
+    const home = this.accountHome(accountId)
+    if (!isDirectory(home)) {
+      throw claudeProfileMissing()
+    }
+    const login = this.accountLogin(accountId)
+    const workspaceIdentity = claudeWorkspaceIdentity(login?.email, login?.organizationUuid)
+    if (
+      !login ||
+      !workspaceIdentity ||
+      claudeAccountIdentityKey(saved) !== claudeAccountIdentityKey(login)
+    ) {
+      throw new Error(WORKSPACE_ACCOUNT_SIGN_IN)
+    }
+    return { recipe: { route: 'managed', accountId, home, workspaceIdentity }, login }
+  }
+
+  workspaceAccountRecipe(accountId: string): ClaudeAccountRecipe {
+    const routing = this.args.getSettings().claudeWorkspaceAccountRouting
+    const expected =
+      routing?.workAccountId === accountId ? routing.workIdentity : routing?.personalIdentity
+    const { recipe } = this.workspaceAccountEnrollment(accountId)
+    if (!expected || recipe.workspaceIdentity !== expected) {
+      throw new Error(
+        'The Claude project account changed. Verify the login and save the assignment again in Accounts settings.'
+      )
+    }
+    return recipe
+  }
+
+  assertWorkspaceAccount(recipe: ClaudeAccountRecipe): ClaudeFolderLogin {
+    const current = this.workspaceAccountEnrollment(
+      recipe.route === 'system' ? CLAUDE_WORKSPACE_SYSTEM_ACCOUNT : recipe.accountId
+    )
+    if (
+      recipe.workspaceIdentity !== current.recipe.workspaceIdentity ||
+      recipe.home !== current.recipe.home
+    ) {
+      throw new Error(
+        'The Claude login no longer matches this project conversation. Restore the original login before continuing.'
+      )
+    }
+    return current.login
+  }
+
+  workspaceAccountForSession(
+    workspaceId: string,
+    previous?: ClaudeAccountRecipe
+  ): ClaudeAccountRecipe | undefined {
+    const accountId = this.workspaceAccountId(workspaceId)
+    const assigned = accountId === undefined ? undefined : this.workspaceAccountRecipe(accountId)
+    if (!previous?.workspaceIdentity) {
+      return assigned
+    }
+    if (
+      assigned &&
+      (assigned.workspaceIdentity !== previous.workspaceIdentity ||
+        assigned.home !== previous.home ||
+        assigned.route !== previous.route)
+    ) {
+      throw new Error(
+        'This conversation belongs to a different Claude account. Restore its assignment or start a new conversation.'
+      )
+    }
+    this.assertWorkspaceAccount(previous)
+    return previous
   }
 
   async prepareAccount(accountId: string): Promise<string> {

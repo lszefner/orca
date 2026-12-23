@@ -312,6 +312,13 @@ export type GlobalSettings = GlobalSettingsBase & {
   claudeManagedAccounts: ClaudeManagedAccount[]
   activeClaudeManagedAccountId: string | null
   activeClaudeManagedAccountIdsByRuntime?: ClaudeManagedAccountRuntimeSelection
+  claudeWorkspaceAccountRouting?: {
+    root: string
+    workAccountId: string
+    personalAccountId: string
+    workIdentity?: string
+    personalIdentity?: string
+  } | null
   /** Dismissed the "System default may hold a copied login" notice in Settings > Accounts. */
   claudeCopiedSystemDefaultNoticeDismissed?: boolean
   /** Scope bash/zsh HISTFILE and fish_history by worktree so ArrowUp does not expose other worktrees’ commands; default true. */

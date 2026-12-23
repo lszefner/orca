@@ -220,7 +220,7 @@ async function runAutoRename(
     return { outcome: resolved.outcome, settles: false }
   }
 
-  const target = await resolveGenerationTarget(worktreePath, params.agentId, deps)
+  const target = await resolveGenerationTarget(worktreePath, params.agentId, deps, worktreeId)
   if (!target) {
     deps.setRenameError(worktreeId, BRANCH_NAME_ENVIRONMENT_FAILED_HEADLINE)
     return failed('could not prepare generation environment', false)

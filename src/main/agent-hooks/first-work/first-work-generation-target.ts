@@ -7,9 +7,13 @@ import {
 export async function resolveGenerationTarget(
   worktreePath: string,
   agentId: string,
-  deps: { getAgentEnvResolvers: () => CommitMessageAgentEnvironmentResolvers | undefined }
+  deps: { getAgentEnvResolvers: () => CommitMessageAgentEnvironmentResolvers | undefined },
+  workspaceId: string
 ): Promise<CommitMessageGenerationTarget | null> {
-  const localEnv = await prepareLocalCommitMessageAgentEnv(agentId, deps.getAgentEnvResolvers())
+  const localEnv = await prepareLocalCommitMessageAgentEnv(agentId, deps.getAgentEnvResolvers(), {
+    workspaceId,
+    cwd: worktreePath
+  })
   if (!localEnv.ok) {
     return null
   }

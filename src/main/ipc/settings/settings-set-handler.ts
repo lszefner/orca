@@ -25,6 +25,13 @@ import {
 import { resolveAiVaultSearchSettings } from '../../../shared/ai-vault/search/ai-vault-search-settings'
 import { normalizeGiteaApiBaseUrlSetting } from '../../../shared/source-control/gitea-settings'
 import { applySettingsUpdateSideEffects } from './settings-update-side-effects'
+import { realpath, stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
+import { getClaudeProfileRouter } from '../../claude-accounts/profiles/routing/claude-profile-installed-router'
+import {
+  CLAUDE_WORKSPACE_SYSTEM_ACCOUNT,
+  claudeWorkspaceIdentity
+} from '../../claude-accounts/selection/claude-workspace-account'
 
 export async function handleSettingsSet(
   store: Store,
@@ -37,6 +44,56 @@ export async function handleSettingsSet(
   result: GlobalSettings
 }> {
   const sanitizedArgs = sanitizeRendererSettingsUpdate(args)
+  const routing = sanitizedArgs.claudeWorkspaceAccountRouting
+  if (routing != null) {
+    const accounts = store.getSettings().claudeManagedAccounts
+    const isLocalAccount = (id: string): boolean =>
+      id === CLAUDE_WORKSPACE_SYSTEM_ACCOUNT ||
+      accounts.some((account) => account.id === id && account.managedAuthRuntime !== 'wsl')
+    if (
+      typeof routing.root !== 'string' ||
+      !isAbsolute(routing.root) ||
+      routing.workAccountId === routing.personalAccountId ||
+      !isLocalAccount(routing.workAccountId) ||
+      !isLocalAccount(routing.personalAccountId)
+    ) {
+      throw new Error(
+        'Choose an absolute folder path and two distinct Claude accounts on this computer.'
+      )
+    }
+    const root = await realpath(routing.root).catch(() => null)
+    if (!root || !(await stat(root).catch(() => null))?.isDirectory()) {
+      throw new Error('The Claude project root folder could not be opened.')
+    }
+    const router = getClaudeProfileRouter()
+    if (!router) {
+      throw new Error('Claude account management is unavailable on this host.')
+    }
+    const work = router.workspaceAccountEnrollment(routing.workAccountId)
+    const personal = router.workspaceAccountEnrollment(routing.personalAccountId)
+    const workIdentity = work.recipe.workspaceIdentity
+    const personalIdentity = personal.recipe.workspaceIdentity
+    if (workIdentity === personalIdentity) {
+      throw new Error('Choose two different Claude subscriptions.')
+    }
+    const workStartup = claudeWorkspaceIdentity(work.login.email, work.login.organizationName)
+    const personalStartup = claudeWorkspaceIdentity(
+      personal.login.email,
+      personal.login.organizationName
+    )
+    if (!workStartup || !personalStartup || workStartup === personalStartup) {
+      throw new Error(
+        'Claude must report a distinct account and organization for each project assignment.'
+      )
+    }
+    sanitizedArgs.claudeWorkspaceAccountRouting = {
+      root,
+      workAccountId: routing.workAccountId,
+      personalAccountId: routing.personalAccountId,
+      workIdentity,
+      personalIdentity
+    }
+  }
   // Generic settings writers cannot change the server preference owned by Advanced controls.
   delete sanitizedArgs.activeRuntimeEnvironmentId
   // Only the main-process directory picker may grant trusted floating-workspace paths.

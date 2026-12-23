@@ -1,5 +1,10 @@
 import type { ClaudeRuntimeAuthPreparation } from '../../claude-accounts/runtime-auth/runtime-auth-types'
 import { applyClaudeEnvPatch } from '../../claude-accounts/runtime-auth/environment'
+import { getClaudeProfileRouter } from '../../claude-accounts/profiles/routing/claude-profile-installed-router'
+import {
+  assertStandardClaudeWorkspaceAccount,
+  pinClaudeWorkspaceAccount
+} from '../../claude-accounts/runtime-auth/claude-workspace-auth'
 import { readShellStartupEnvVar } from '../../pty/shell-startup/shell-startup-env'
 import { parseWslUncPath } from '../../../shared/file-access/wsl-paths'
 import {
@@ -21,6 +26,8 @@ export type CommitMessageAgentEnvironmentResolvers = {
 export type CommitMessageAgentRuntimeTarget = {
   runtime?: 'host' | 'wsl'
   wslDistro?: string | null
+  workspaceId?: string
+  cwd?: string
 }
 
 function cloneProcessEnv(): Record<string, string> {
@@ -123,12 +130,24 @@ export async function prepareLocalCommitMessageAgentEnv(
   }
   const base = hostBase ?? cloneProcessEnv()
   stripInheritedAgentSessionEnv(base)
-  if (!resolvers) {
-    return { ok: true, env: base }
-  }
-
   try {
-    if (agentId === 'codex' && resolvers.prepareForCodexLaunch) {
+    if (agentId === 'claude' && target?.runtime !== 'wsl') {
+      const router = getClaudeProfileRouter()
+      const accountId = router?.workspaceAccountId(target?.workspaceId)
+      if (router && accountId !== undefined) {
+        if (!target?.cwd) {
+          throw new Error('Orca could not verify the launch folder for this Claude account.')
+        }
+        const account = router.workspaceAccountRecipe(accountId)
+        await router.prepareWorkspaceLaunch(account)
+        const env = { ...base }
+        pinClaudeWorkspaceAccount(env, account)
+        await assertStandardClaudeWorkspaceAccount(target.cwd, env, account)
+        return { ok: true, env }
+      }
+    }
+
+    if (agentId === 'codex' && resolvers?.prepareForCodexLaunch) {
       const codexHomePath = await resolvers.prepareForCodexLaunch(target)
       const wslCodexHome = codexHomePath ? parseWslUncPath(codexHomePath) : null
       if (target?.runtime === 'wsl') {
@@ -153,7 +172,7 @@ export async function prepareLocalCommitMessageAgentEnv(
       }
     }
 
-    if (agentId === 'claude' && resolvers.prepareForClaudeLaunch) {
+    if (agentId === 'claude' && resolvers?.prepareForClaudeLaunch) {
       const preparation = await resolvers.prepareForClaudeLaunch(target)
       const env = applyClaudeEnvPatch({ ...base }, preparation.envPatch)
       return { ok: true, env }

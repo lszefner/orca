@@ -10,6 +10,7 @@ import {
 } from '../../../shared/agent-accounts/managed-account-display-names'
 import type { RateLimitService } from '../../rate-limits/service/rate-limit-service'
 import { claudeStateFile, readClaudeFolderLogin } from '../sign-in/claude-account-folder'
+import { claudeAccountIdentityKey } from '../../../shared/claude-account-identity'
 import { savedWslClaudeAccountHome } from '../profiles/wsl/claude-profile-wsl-paths'
 import type { ClaudeRuntimeAuthService } from '../runtime-auth-service'
 import {
@@ -47,6 +48,7 @@ export type ClaudeAccountSettings = Pick<
   | 'activeClaudeManagedAccountIdsByRuntime'
   | 'managedAccountDisplayNames'
   | 'automaticAccountSwitchFloors'
+  | 'claudeWorkspaceAccountRouting'
 >
 
 export type ClaudeAccountStore = {
@@ -135,6 +137,12 @@ export class ClaudeAccountSelection {
     const login = readClaudeFolderLogin(claudeStateFile(home))
     if (login) {
       const settings = this.store.getSettings()
+      const routing = settings.claudeWorkspaceAccountRouting
+      const workspaceBound =
+        routing?.workAccountId === account.id || routing?.personalAccountId === account.id
+      if (workspaceBound && claudeAccountIdentityKey(account) !== claudeAccountIdentityKey(login)) {
+        return { ...summary, home, needsSignIn: true }
+      }
       const observed = observedClaudeManagedLogin(settings.claudeManagedAccounts, account, login)
       if (observed) {
         try {

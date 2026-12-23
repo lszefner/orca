@@ -4,6 +4,7 @@ import type {
   CodexManagedAccount
 } from '../../../shared/agent-accounts/managed-account-types'
 import type { AgentSessionRecord } from '../../../shared/agent-session/lifecycle/agent-session-record'
+import { acquiredAgentSessionAccount } from '../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
 import {
   isLegacyAgentSessionAccountHome,
   type AgentSessionAccountHome
@@ -109,6 +110,8 @@ export function sameAutomaticSwitchSettings(
   }
   const shared =
     latest.automaticAccountSwitching === before.automaticAccountSwitching &&
+    (provider !== 'claude' ||
+      latest.claudeWorkspaceAccountRouting === before.claudeWorkspaceAccountRouting) &&
     automaticAccountSwitchAfter(latest, provider) ===
       automaticAccountSwitchAfter(before, provider) &&
     latest.accountCooldowns?.[provider] === before.accountCooldowns?.[provider] &&
@@ -135,10 +138,10 @@ export async function switchAccountAfterLimit(
   const settings = deps.settings()
   const now = deps.now()
   const after = automaticAccountSwitchAfter(settings, provider)
-  if (after >= now || !deps.canPrepare()) {
+  const claude = provider === 'claude'
+  if ((claude && settings.claudeWorkspaceAccountRouting) || after >= now || !deps.canPrepare()) {
     return
   }
-  const claude = provider === 'claude'
   const id = deps.lane.hostId(settings)
   const accounts = deps.lane.accounts(settings) ?? []
   const paused = readPausedAccountIds(settings, provider)
@@ -153,6 +156,7 @@ export async function switchAccountAfterLimit(
       candidate.cut.turnEndedAt <= now &&
       cutCooldownResetAt(candidate.cut, now) > now &&
       (candidate.launchedAccountId === undefined || candidate.launchedAccountId === id) &&
+      (!claude || !acquiredAgentSessionAccount(candidate.record)?.recipe.workspaceIdentity) &&
       !handled.has(automaticSwitchCutIdentity(candidate.id, candidate.cut)) &&
       isCurrent(candidate)
   )
