@@ -6,8 +6,10 @@ export type EmulatorSessionState = {
   streamUrl: string
   axUrl?: string
   pid?: number
+  instanceId?: string
   managed: boolean
   initialized: boolean
+  needsInputRecovery?: boolean
   backend: EmulatorBackendKind
   streamCodec: EmulatorStreamCodec
 }

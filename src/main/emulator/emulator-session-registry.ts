@@ -22,21 +22,55 @@ export class EmulatorSessionRegistry {
     worktreeId: string,
     info: EmulatorSessionInfo,
     options: { managed?: boolean; backend?: EmulatorBackendKind } = {}
-  ): void {
+  ): { worktreeId: string; previousStreamUrl: string }[] {
     const key = info.deviceUdid
-    this.sessions.set(key, {
+    const previous = this.sessions.get(key)
+    const replaced =
+      previous &&
+      (previous.pid !== info.helperPid ||
+        previous.streamUrl !== info.streamUrl ||
+        previous.wsUrl !== info.wsUrl ||
+        ((info.backend ?? options.backend ?? 'ios') === 'android' &&
+          (!!previous.instanceId && !!info.instanceId && previous.instanceId !== info.instanceId)))
+    const affected = replaced
+      ? [...this.activeByWorktree]
+          .filter(([, activeKey]) => activeKey === key)
+          .map(([worktreeId]) => ({ worktreeId, previousStreamUrl: previous.streamUrl }))
+      : []
+    const next: EmulatorSessionState = {
       deviceUdid: info.deviceUdid,
       wsUrl: info.wsUrl,
       streamUrl: info.streamUrl,
       axUrl: info.axUrl,
       pid: info.helperPid,
+      instanceId: info.instanceId,
       managed: options.managed === true,
       initialized: true,
       // Preserve iOS defaults for callers predating multiple backends.
       backend: info.backend ?? options.backend ?? 'ios',
       streamCodec: info.streamCodec ?? 'mjpeg'
-    })
+    }
+    if (
+      !previous ||
+      replaced ||
+      previous.managed !== next.managed ||
+      previous.backend !== next.backend ||
+      previous.streamCodec !== next.streamCodec ||
+      previous.axUrl !== next.axUrl
+    ) {
+      this.sessions.set(key, next)
+    }
     this.activeByWorktree.set(worktreeId, key)
+    return affected
+  }
+
+  restoreIfUnchanged(worktreeId: string, session: EmulatorSessionState): void {
+    if (
+      !this.activeByWorktree.has(worktreeId) &&
+      this.sessions.get(session.deviceUdid) === session
+    ) {
+      this.activeByWorktree.set(worktreeId, session.deviceUdid)
+    }
   }
 
   unregisterWorktree(worktreeId: string): void {
@@ -52,7 +86,32 @@ export class EmulatorSessionRegistry {
       return null
     }
     const session = this.sessions.get(key)
-    return session ? toSessionInfo(session) : null
+    return session && !session.needsInputRecovery ? toSessionInfo(session) : null
+  }
+
+  async getReusableActiveForWorktree(
+    worktreeId: string,
+    device: string | undefined,
+    backendForKind: (kind: EmulatorBackendKind) => EmulatorBackend | null
+  ): Promise<EmulatorSessionInfo | null> {
+    const active = this.getActiveForWorktree(worktreeId)
+    if (!active) {
+      return null
+    }
+    const key = this.getActiveSessionKey(worktreeId)
+    const session = key ? this.getSession(key) : undefined
+    const backend = session ? backendForKind(session.backend) : null
+    if (!backend) {
+      return null
+    }
+    if (device) {
+      // An unbooted AVD cannot resolve yet; let the caller fall through to a fresh attach.
+      const resolved = await backend.resolveDeviceId(device).catch(() => null)
+      if (resolved !== active.deviceUdid) {
+        return null
+      }
+    }
+    return (await backend.isSessionReusable(active)) ? active : null
   }
 
   getActiveSessionKey(worktreeId: string): string | null {
@@ -63,15 +122,32 @@ export class EmulatorSessionRegistry {
     return this.sessions.get(key)
   }
 
+  sessionInfoOrTarget(key: string): EmulatorSessionInfo {
+    const session = this.sessions.get(key)
+    return session ? toSessionInfo(session) : { deviceUdid: key, streamUrl: '', wsUrl: '' }
+  }
+
   getIosVideoStreamUrl(key: string): string | null {
     const session = this.sessions.get(key)
-    return session?.backend === 'ios'
+    return session?.backend === 'ios' && !session.needsInputRecovery
       ? (deriveAvccUrlFromStreamUrl(session.streamUrl) ?? null)
       : null
   }
 
   toSessionInfo(session: EmulatorSessionState): EmulatorSessionInfo {
     return toSessionInfo(session)
+  }
+
+  generationForDevice(deviceUdid: string): object | undefined {
+    return this.sessions.get(deviceUdid)
+  }
+
+  isCurrentOwner(worktreeId: string, deviceUdid: string, generation: object | undefined): boolean {
+    return (
+      !!generation &&
+      this.activeByWorktree.get(worktreeId) === deviceUdid &&
+      this.sessions.get(deviceUdid) === generation
+    )
   }
 
   hasActiveWorktreeForSession(key: string): boolean {
@@ -81,13 +157,21 @@ export class EmulatorSessionRegistry {
   /** One row per worktree's live session; a shared device appears once per worktree. */
   async listLiveActive(
     worktreeId: string | undefined,
-    backendForKind: CensusBackendForKind
+    backendForKind: CensusBackendForKind,
+    skipPrune = false,
+    cleanup?: (kind: EmulatorBackendKind, session: EmulatorSessionState) => void
   ): Promise<EmulatorActiveSession[]> {
-    await this.pruneGoneManagedSessions(backendForKind)
+    if (!skipPrune) {
+      await this.pruneGoneManagedSessions(backendForKind, cleanup)
+    }
     const rows: EmulatorActiveSession[] = []
     for (const [activeWorktreeId, key] of this.activeByWorktree) {
       const session = this.sessions.get(key)
-      if (session && (!worktreeId || activeWorktreeId === worktreeId)) {
+      if (
+        session &&
+        !session.needsInputRecovery &&
+        (!worktreeId || activeWorktreeId === worktreeId)
+      ) {
         rows.push({
           worktreeId: activeWorktreeId,
           backend: session.backend,
@@ -98,8 +182,47 @@ export class EmulatorSessionRegistry {
     return rows
   }
 
+  invalidateInputSession(expected: EmulatorSessionState): string[] {
+    if (this.sessions.get(expected.deviceUdid) !== expected) {
+      throw new Error('Simulator session changed during repair.')
+    }
+    expected.needsInputRecovery = true
+    return this.worktreesForSession(expected.deviceUdid)
+  }
+
+  worktreesForSession(key: string): string[] {
+    return [...this.activeByWorktree.entries()]
+      .filter(([, activeKey]) => activeKey === key)
+      .map(([worktreeId]) => worktreeId)
+  }
+
+  replaceSession(expected: EmulatorSessionState, info: EmulatorSessionInfo): string[] {
+    if (
+      this.sessions.get(expected.deviceUdid) !== expected ||
+      info.deviceUdid !== expected.deviceUdid
+    ) {
+      throw new Error('Simulator session changed during repair.')
+    }
+    this.sessions.set(expected.deviceUdid, {
+      ...expected,
+      wsUrl: info.wsUrl,
+      streamUrl: info.streamUrl,
+      axUrl: info.axUrl,
+      pid: info.helperPid,
+      streamCodec: info.streamCodec ?? expected.streamCodec,
+      needsInputRecovery: false
+    })
+    return this.worktreesForSession(expected.deviceUdid)
+  }
+
   listSessions(): EmulatorSessionState[] {
     return [...this.sessions.values()]
+  }
+
+  clearIfUnchanged(key: string, session: EmulatorSessionState | undefined): void {
+    if (session && this.sessions.get(key) === session) {
+      this.clearSessionAndWorktrees(key)
+    }
   }
 
   clearSessionAndWorktrees(key: string): void {
@@ -112,7 +235,10 @@ export class EmulatorSessionRegistry {
   }
 
   /** Drop managed records whose device stopped outside Orca; true while any managed device still runs. */
-  async pruneGoneManagedSessions(backendForKind: CensusBackendForKind): Promise<boolean> {
+  async pruneGoneManagedSessions(
+    backendForKind: CensusBackendForKind,
+    cleanup?: (kind: EmulatorBackendKind, session: EmulatorSessionState) => void
+  ): Promise<boolean> {
     const managed = this.listSessions().filter((session) => session.managed)
     let live = false
     for (const kind of new Set(managed.map((session) => session.backend))) {
@@ -126,8 +252,20 @@ export class EmulatorSessionRegistry {
         if (running === null || replaced || running.includes(session.deviceUdid)) {
           live = live || this.sessions.has(session.deviceUdid)
         } else {
-          this.clearSessionAndWorktrees(session.deviceUdid)
-          void backend?.stopHelperForDevice(session.deviceUdid).catch(() => {})
+          const info = toSessionInfo(session)
+          if (cleanup) {
+            cleanup(kind, session)
+            live = true
+          } else {
+            this.clearSessionAndWorktrees(session.deviceUdid)
+            void backend
+              ?.stopHelperForDevice(session.deviceUdid, {
+                helperPid: info.helperPid,
+                instanceId: info.instanceId,
+                requireInstanceId: kind === 'android'
+              })
+              .catch(() => {})
+          }
         }
       }
     }
@@ -147,6 +285,7 @@ function toSessionInfo(session: EmulatorSessionState): EmulatorSessionInfo {
     streamUrl: session.streamUrl,
     axUrl: session.axUrl,
     helperPid: session.pid,
+    ...(session.instanceId ? { instanceId: session.instanceId } : {}),
     streamCodec: session.streamCodec,
     backend: session.backend
   }

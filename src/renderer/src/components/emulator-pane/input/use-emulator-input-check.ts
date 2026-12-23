@@ -53,6 +53,7 @@ export function useEmulatorInputCheck(
 
   return {
     inputError: blocked && blocked.target === liveTarget ? blocked.message : null,
-    checkOnInteraction
+    checkOnInteraction,
+    recheckInput: runCheck
   }
 }

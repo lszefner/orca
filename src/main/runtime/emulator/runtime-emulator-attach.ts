@@ -34,7 +34,8 @@ export class RuntimeEmulatorAttach {
     private readonly notify: (
       worktreeId: string,
       info: EmulatorSessionInfo,
-      focus?: boolean
+      focus?: boolean,
+      previousStreamUrl?: string
     ) => void
   ) {}
 
@@ -51,10 +52,29 @@ export class RuntimeEmulatorAttach {
       this.pendingByWorkspace.set(params.worktree, ticket)
     }
     const assertCurrent = () => {
+      bridge.assertEmulatorOpen()
       if (ticket && this.pendingByWorkspace.get(params.worktree) !== ticket) {
         throw new EmulatorError(
           'emulator_attach_superseded',
           'A newer device selection replaced this connection.'
+        )
+      }
+    }
+    const assertOwned = (worktreeId: string, info: EmulatorSessionInfo) => {
+      const current = bridge.getActiveForWorktree(worktreeId)
+      const generation = bridge.emulatorGeneration(info.deviceUdid)
+      if (
+        !current ||
+        current.deviceUdid !== info.deviceUdid ||
+        current.streamUrl !== info.streamUrl ||
+        current.wsUrl !== info.wsUrl ||
+        current.helperPid !== info.helperPid ||
+        current.instanceId !== info.instanceId ||
+        !bridge.isCurrentEmulatorOwner(worktreeId, info.deviceUdid, generation)
+      ) {
+        throw new EmulatorError(
+          'emulator_attach_superseded',
+          'The emulator changed before attachment completed.'
         )
       }
     }
@@ -77,6 +97,7 @@ export class RuntimeEmulatorAttach {
       }
     }
     try {
+      assertCurrent()
       const worktreeId = params.worktree
         ? await this.host.resolveEmulatorWorkspaceId(params.worktree)
         : undefined
@@ -86,6 +107,9 @@ export class RuntimeEmulatorAttach {
         const active = await bridge.getReusableActiveForWorktree(worktreeId)
         assertCurrent()
         if (active) {
+          await bridge.assertAttachAllowed(worktreeId, active.deviceUdid)
+          assertCurrent()
+          assertOwned(worktreeId, active)
           this.notify(worktreeId, active, params.focus)
           return { attached: true, info: active }
         }
@@ -130,14 +154,31 @@ export class RuntimeEmulatorAttach {
         )
       }
       if (worktreeId) {
+        const recovered = await bridge.recoverInputSession(
+          worktreeId,
+          device,
+          (id, info, previousStreamUrl) => this.notify(id, info, false, previousStreamUrl)
+        )
+        if (recovered) {
+          assertCurrent()
+          assertOwned(worktreeId, recovered.info)
+          remember()
+          return { attached: true, info: recovered.info }
+        }
+      }
+      assertCurrent()
+      await bridge.assertAttachAllowed(worktreeId, device)
+      assertCurrent()
+      if (worktreeId) {
         const reusable = await bridge.getReusableActiveForWorktree(worktreeId, device)
         assertCurrent()
         if (reusable) {
+          assertOwned(worktreeId, reusable)
           remember()
           this.notify(worktreeId, reusable, params.focus)
           return { attached: true, info: reusable }
         }
-        await bridge.stopActiveForSwitch(worktreeId)
+        await bridge.stopActiveForSwitch(worktreeId, assertCurrent)
         assertCurrent()
       }
       const lease = await bridge.acquireHelperForDevice(device)
@@ -152,6 +193,13 @@ export class RuntimeEmulatorAttach {
           throw new EmulatorError('emulator_no_active', emulatorFailureText('workspaceChanged'))
         }
         assertCurrent()
+        if (!(await bridge.isOwnedSessionReusable(info))) {
+          throw new EmulatorError(
+            'emulator_attach_superseded',
+            'The emulator changed before attachment completed.'
+          )
+        }
+        assertCurrent()
       } catch (error) {
         await lease.release({ cleanupIfUnused: true }).catch(() => {})
         if (error instanceof Error && error.message === 'selector_not_found') {
@@ -159,15 +207,38 @@ export class RuntimeEmulatorAttach {
         }
         throw error
       }
-      if (worktreeId) {
-        bridge.registerActiveEmulator(worktreeId, info, { managed: true })
+      const affected = worktreeId
+        ? bridge.registerActiveEmulator(worktreeId, info, { managed: true })
+        : []
+      const generation = bridge.emulatorGeneration(info.deviceUdid)
+      for (const owner of affected ?? []) {
+        if (
+          owner.worktreeId !== worktreeId &&
+          bridge.isCurrentEmulatorOwner(owner.worktreeId, info.deviceUdid, generation)
+        ) {
+          this.notify(owner.worktreeId, info, false, owner.previousStreamUrl)
+        }
       }
       await lease.release()
       assertCurrent()
+      if (!(await bridge.isOwnedSessionReusable(info))) {
+        throw new EmulatorError(
+          'emulator_attach_superseded',
+          'The emulator changed before attachment completed.'
+        )
+      }
+      assertCurrent()
       remember()
       if (worktreeId) {
+        if (!bridge.isCurrentEmulatorOwner(worktreeId, info.deviceUdid, generation)) {
+          throw new EmulatorError(
+            'emulator_attach_superseded',
+            'The emulator changed before attachment completed.'
+          )
+        }
         this.notify(worktreeId, info, params.focus)
       }
+      assertCurrent()
       return { attached: true, info }
     } finally {
       if (ticket && this.pendingByWorkspace.get(params.worktree) === ticket) {

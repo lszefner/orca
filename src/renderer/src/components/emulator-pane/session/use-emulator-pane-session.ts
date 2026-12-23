@@ -4,7 +4,7 @@ import {
   type EmulatorSelectionRequired
 } from '../../../../../shared/emulator/emulator-opening-preferences'
 import { supportsEmulatorOpeningPreferences } from '@/lib/simulator/launch/emulator-opening-preferences-capability'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { callRuntimeRpc } from '@/runtime/rpc/calls/runtime-rpc-call'
 import { useAppStore } from '@/store/index'
 import {
@@ -25,7 +25,13 @@ import { buildPrelaunchedEmulatorSessionState } from './emulator-prelaunched-ses
 import { useEmulatorPaneManualLaunchEvents } from './use-emulator-pane-manual-launch-events'
 import { buildEmulatorPaneSessionView } from './emulator-pane-session-view'
 import { attachWithAvdFallback } from './emulator-attach-target'
-import { useEmulatorPaneLifecycle } from './use-emulator-pane-lifecycle'
+import {
+  useEmulatorPaneLifecycle,
+  useAutomaticEmulatorAttach,
+  suspendEmulatorStreamEvents,
+  useEmulatorStreamLost,
+  applyDefaultEmulatorSelection
+} from './use-emulator-pane-lifecycle'
 import { useEmulatorPaneShutdown } from './use-emulator-pane-shutdown'
 import { emulatorStartErrorText, noEmulatorDevicesError } from './emulator-pane-error-copy'
 import {
@@ -64,6 +70,7 @@ export function useEmulatorPaneSession({
   const [streamKey, setStreamKey] = useState<string | null>(prelaunchedState.streamKey)
   const mountedRef = useRef(true)
   const liveTargetRef = useRef<string | null>(prelaunchedState.liveTarget)
+  const liveStreamRef = useRef<string | undefined>(prelaunchedSession?.streamUrl)
   const { devices, setDevices, refreshDevices, deviceRefreshErrorRef, markDeviceBooted } =
     useEmulatorDeviceInventory(mountedRef, setError)
   const suppressAutoAttachRef = useRef(false)
@@ -92,6 +99,7 @@ export function useEmulatorPaneSession({
       const enriched = { ...info, displayName, state: attached ? 'Booted' : info?.state }
       setSession({ attached, info: enriched })
       liveTargetRef.current = attached ? target || null : null
+      liveStreamRef.current = attached ? simulatorPreviewStreamUrl(info) : undefined
       setLoading(false)
       if (attached) {
         setSelectionRequired(null)
@@ -121,6 +129,7 @@ export function useEmulatorPaneSession({
       setDevices((current) => markSimulatorDeviceShutdown(current, target))
       setSession(null)
       liveTargetRef.current = null
+      liveStreamRef.current = undefined
       suppressAutoAttachRef.current = true
       setStreamKey(null)
       resetVisualOrientation()
@@ -133,11 +142,7 @@ export function useEmulatorPaneSession({
     [devices, resetVisualOrientation, selectedUdid, session, setDevices, tabId]
   )
 
-  // Unlike iOS MJPEG, a dead Android stream never reconnects itself; show it disconnected so Connect restarts it.
-  const markStreamLost = useCallback(() => {
-    liveTargetRef.current = null
-    setSession((s) => s && { ...s, attached: false })
-  }, [])
+  const markStreamLost = useEmulatorStreamLost(liveTargetRef, setSession)
 
   const attach = useCallback(
     async (deviceTarget?: string, automatic = false) => {
@@ -145,6 +150,7 @@ export function useEmulatorPaneSession({
         return
       }
       const request = ++attachRequestRef.current
+      const restoreStream = suspendEmulatorStreamEvents(liveTargetRef, liveStreamRef, automatic)
       suppressAutoAttachRef.current = false
       setSelectionRequired(null)
       setLoading(true)
@@ -179,6 +185,7 @@ export function useEmulatorPaneSession({
           setSession(null)
           setStreamKey(null)
           liveTargetRef.current = null
+          liveStreamRef.current = undefined
           resetVisualOrientation()
         }
         const res = await attachWithAvdFallback(list, target, setSelectedUdid, (device) =>
@@ -232,6 +239,7 @@ export function useEmulatorPaneSession({
         }
       } finally {
         if (mountedRef.current && request === attachRequestRef.current) {
+          restoreStream()
           setLoading(false)
         }
       }
@@ -251,9 +259,7 @@ export function useEmulatorPaneSession({
     ]
   )
 
-  if (!selectedUdid && configuredDefaultUdid) {
-    setSelectedUdid(configuredDefaultUdid)
-  }
+  applyDefaultEmulatorSelection(selectedUdid, configuredDefaultUdid, setSelectedUdid)
 
   const shutdown = useEmulatorPaneShutdown({
     loading,
@@ -267,18 +273,14 @@ export function useEmulatorPaneSession({
 
   useEmulatorPaneLifecycle({ mountedRef, refreshDevices, tabId, worktreeId })
 
-  useEffect(() => {
-    if (!autoAttachOnMount || session || loading || suppressAutoAttachRef.current) {
-      return
-    }
-    void attach(undefined, true)
-  }, [attach, autoAttachOnMount, loading, session])
+  useAutomaticEmulatorAttach(attach, autoAttachOnMount, loading, session, suppressAutoAttachRef)
 
   useEmulatorPaneSessionEvents({
-    worktreeId,
+    sessionRefs: { liveStreamRef, liveTargetRef },
     applySession,
     refreshDevices,
-    clearSessionAfterShutdown
+    clearSessionAfterShutdown,
+    recovery: { worktreeId, setSession, setError, suppressAutoAttachRef }
   })
 
   useEmulatorPaneManualLaunchEvents({

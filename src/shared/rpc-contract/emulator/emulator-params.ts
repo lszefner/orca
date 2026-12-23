@@ -2,6 +2,13 @@ import { z } from 'zod'
 
 export const WorktreeParam = z.object({ worktree: z.string().optional() }).partial()
 
+export const PrepareInputRepairParams = z.object({
+  worktree: z.string().min(1),
+  deviceUdid: z.string().min(1),
+  streamUrl: z.string().min(1)
+})
+export const RepairInputParams = z.object({ worktree: z.string().min(1), token: z.string().uuid() })
+
 export const TapParams = z.object({
   x: z.number().min(0).max(1),
   y: z.number().min(0).max(1),

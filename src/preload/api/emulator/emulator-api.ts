@@ -3,6 +3,8 @@ export type EmulatorApi = {
   onAutoAttach: (
     callback: (data: {
       worktreeId: string
+      previousStreamUrl?: string
+      repairError?: string
       info: { deviceUdid: string; streamUrl: string; wsUrl: string; axUrl?: string }
     }) => void
   ) => () => void

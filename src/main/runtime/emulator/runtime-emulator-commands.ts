@@ -1,5 +1,5 @@
-import { emulatorDevicePreference } from '../../emulator/emulator-opening-preference'
-import type { BrowserWindow } from 'electron'
+import { RuntimeEmulatorInputRepair } from './runtime-emulator-input-repair'
+import { applyRecentEmulatorDevices } from '../../emulator/emulator-device-inventory'
 import type { EmulatorBridge } from '../../emulator/emulator-bridge'
 import { EmulatorError } from '../../emulator/emulator-errors'
 import { emulatorFailureText } from '../../../shared/emulator/emulator-failure-copy'
@@ -14,36 +14,26 @@ import { assertWorktreeInputNotShadowedByDeviceHub } from '../../emulator/emulat
 import type { EmulatorActiveSession, EmulatorSessionInfo } from '../../emulator/emulator-types'
 import type { SimulatorDevice } from '../../emulator/simctl-simulator-devices'
 import type { EmulatorDevice } from '../../emulator/backends/emulator-backend'
-import type { GlobalSettings } from '../../../shared/settings/global-settings-types'
-
-type EmulatorHostSettings = Pick<
-  GlobalSettings,
-  | 'mobileEmulatorEnabled'
-  | 'mobileEmulatorDefaultDeviceUdid'
-  | 'androidSdkPath'
-  | 'mobileEmulatorOpeningMode'
-  | 'mobileEmulatorRecentDevices'
->
-
-export type RuntimeEmulatorCommandHost = {
-  getEmulatorBridge(): EmulatorBridge | null
-  resolveEmulatorWorkspaceId(selector: string): Promise<string>
-  resolveEmulatorCleanupWorkspaceId(selector: string): Promise<string>
-  getAuthoritativeWindow(): BrowserWindow
-  getSettings(): EmulatorHostSettings
-  updateEmulatorSettings?(updates: Pick<GlobalSettings, 'mobileEmulatorRecentDevices'>): void
-}
+import type { RuntimeEmulatorCommandHost } from './runtime-emulator-host'
+export type { RuntimeEmulatorCommandHost } from './runtime-emulator-host'
 
 type EmulatorTargetParams = { device?: string; emulator?: string; worktree?: string }
 
 export class RuntimeEmulatorCommands {
+  private readonly inputRepair: RuntimeEmulatorInputRepair
   private readonly attachCommands: RuntimeEmulatorAttach
   constructor(private readonly host: RuntimeEmulatorCommandHost) {
+    this.inputRepair = new RuntimeEmulatorInputRepair(
+      (selector) => host.resolveEmulatorWorkspaceId(selector),
+      () => this.requireEmulatorBridge(),
+      (worktreeId, info, previousStreamUrl, repairError) =>
+        this.notifyRendererEmulatorAutoAttach(worktreeId, info, previousStreamUrl, repairError)
+    )
     this.attachCommands = new RuntimeEmulatorAttach(
       host,
       () => this.requireEmulatorBridge(),
-      (worktreeId, info, focus) => {
-        this.notifyRendererEmulatorAutoAttach(worktreeId, info)
+      (worktreeId, info, focus, previousStreamUrl) => {
+        this.notifyRendererEmulatorAutoAttach(worktreeId, info, previousStreamUrl)
         if (focus) {
           this.notifyRendererEmulatorPaneFocus(worktreeId)
         }
@@ -68,7 +58,9 @@ export class RuntimeEmulatorCommands {
   ): Promise<{ ok: true }> {
     const bridge = this.requireEmulatorBridge()
     const worktreeId = await this.resolveWorktreeId(params.worktree)
-    await bridge.tap(params.x, params.y, { device: params.device ?? params.emulator, worktreeId })
+    await bridge.withLifecycleOperation(() =>
+      bridge.tap(params.x, params.y, { device: params.device ?? params.emulator, worktreeId })
+    )
     return RuntimeEmulatorCommands.OK
   }
 
@@ -80,7 +72,9 @@ export class RuntimeEmulatorCommands {
   }): Promise<{ ok: true }> {
     const bridge = this.requireEmulatorBridge()
     const worktreeId = await this.resolveWorktreeId(params.worktree)
-    await bridge.gesture(params.points, { device: params.device ?? params.emulator, worktreeId })
+    await bridge.withLifecycleOperation(() =>
+      bridge.gesture(params.points, { device: params.device ?? params.emulator, worktreeId })
+    )
     return RuntimeEmulatorCommands.OK
   }
 
@@ -92,7 +86,9 @@ export class RuntimeEmulatorCommands {
   }): Promise<{ ok: true }> {
     const bridge = this.requireEmulatorBridge()
     const worktreeId = await this.resolveWorktreeId(params.worktree)
-    await bridge.type(params.text, { device: params.device ?? params.emulator, worktreeId })
+    await bridge.withLifecycleOperation(() =>
+      bridge.type(params.text, { device: params.device ?? params.emulator, worktreeId })
+    )
     return RuntimeEmulatorCommands.OK
   }
 
@@ -104,7 +100,9 @@ export class RuntimeEmulatorCommands {
   }): Promise<{ ok: true }> {
     const bridge = this.requireEmulatorBridge()
     const worktreeId = await this.resolveWorktreeId(params.worktree)
-    await bridge.button(params.name, { device: params.device ?? params.emulator, worktreeId })
+    await bridge.withLifecycleOperation(() =>
+      bridge.button(params.name, { device: params.device ?? params.emulator, worktreeId })
+    )
     return RuntimeEmulatorCommands.OK
   }
 
@@ -116,10 +114,12 @@ export class RuntimeEmulatorCommands {
   }): Promise<{ ok: true }> {
     const bridge = this.requireEmulatorBridge()
     const worktreeId = await this.resolveWorktreeId(params.worktree)
-    await bridge.rotate(params.orientation, {
-      device: params.device ?? params.emulator,
-      worktreeId
-    })
+    await bridge.withLifecycleOperation(() =>
+      bridge.rotate(params.orientation, {
+        device: params.device ?? params.emulator,
+        worktreeId
+      })
+    )
     return RuntimeEmulatorCommands.OK
   }
 
@@ -130,6 +130,14 @@ export class RuntimeEmulatorCommands {
     return RuntimeEmulatorCommands.OK
   }
 
+  emulatorPrepareInputRepair(params: { worktree: string; deviceUdid: string; streamUrl: string }) {
+    return this.inputRepair.emulatorPrepareInputRepair(params)
+  }
+
+  emulatorRepairInput(params: { worktree: string; token: string }) {
+    return this.inputRepair.emulatorRepairInput(params)
+  }
+
   async emulatorExec(params: {
     command: string
     device?: string
@@ -138,15 +146,18 @@ export class RuntimeEmulatorCommands {
   }): Promise<unknown> {
     const bridge = this.requireEmulatorBridge()
     const worktreeId = await this.resolveWorktreeId(params.worktree)
-    return bridge.exec(params.command, {
-      device: params.device,
-      emulator: params.emulator,
-      worktreeId
-    })
+    return bridge.withLifecycleOperation(() =>
+      bridge.exec(params.command, {
+        device: params.device,
+        emulator: params.emulator,
+        worktreeId
+      })
+    )
   }
 
   emulatorAttach(params: RuntimeEmulatorAttachParams) {
-    return this.attachCommands.attach(params)
+    const bridge = this.requireEmulatorBridge()
+    return bridge.withLifecycleOperation(() => this.attachCommands.attach(params))
   }
 
   async emulatorList(
@@ -161,7 +172,7 @@ export class RuntimeEmulatorCommands {
     const bridge = this.requireEmulatorBridge()
     const worktreeId = await this.resolveCleanupWorktreeId(params.worktree)
     if (worktreeId) {
-      bridge.unregisterActiveEmulator(worktreeId)
+      await bridge.withLifecycleOperation(async () => bridge.unregisterActiveEmulator(worktreeId))
     }
     return RuntimeEmulatorCommands.OK
   }
@@ -178,19 +189,7 @@ export class RuntimeEmulatorCommands {
 
   async emulatorListDevices(_params: { worktree?: string } = {}): Promise<EmulatorDevice[]> {
     const recent = this.host.getSettings().mobileEmulatorRecentDevices ?? []
-    const devices = await this.requireEmulatorBridge().listAllDevices()
-    return devices.map((device) => {
-      const identity = emulatorDevicePreference(device)
-      const remembered = recent.find(
-        (item) =>
-          item.backend === identity?.backend &&
-          item.kind === identity.kind &&
-          item.id === identity.id
-      )
-      return remembered && (!device.lastUsedAt || remembered.lastUsedAt > device.lastUsedAt)
-        ? { ...device, lastUsedAt: remembered.lastUsedAt }
-        : device
-    })
+    return applyRecentEmulatorDevices(await this.requireEmulatorBridge().listAllDevices(), recent)
   }
 
   private async resolveWorktreeId(worktree?: string): Promise<string | undefined> {
@@ -268,7 +267,9 @@ export class RuntimeEmulatorCommands {
   }): Promise<{ ok: true; deviceUdid: string }> {
     const bridge = this.requireEmulatorBridge()
     const worktreeId = await this.resolveCleanupWorktreeId(params.worktree)
-    const killedUdid = await bridge.kill(params.device ?? params.emulator, worktreeId)
+    const killedUdid = await bridge.withLifecycleOperation(() =>
+      bridge.kill(params.device ?? params.emulator, worktreeId)
+    )
     return { ok: true, deviceUdid: killedUdid }
   }
 
@@ -281,10 +282,14 @@ export class RuntimeEmulatorCommands {
     const bridge = this.requireEmulatorBridge()
     const worktreeId = await this.resolveCleanupWorktreeId(params.worktree)
     if (params.managedOnly && worktreeId && !params.device && !params.emulator) {
-      const shutdownUdid = await bridge.shutdownActiveManagedForWorktree(worktreeId)
+      const shutdownUdid = await bridge.withLifecycleOperation(() =>
+        bridge.shutdownActiveManagedForWorktree(worktreeId)
+      )
       return { ok: true, deviceUdid: shutdownUdid ?? undefined }
     }
-    const shutdownUdid = await bridge.shutdown(params.device ?? params.emulator, worktreeId)
+    const shutdownUdid = await bridge.withLifecycleOperation(() =>
+      bridge.shutdown(params.device ?? params.emulator, worktreeId)
+    )
     return { ok: true, deviceUdid: shutdownUdid }
   }
 
@@ -300,8 +305,18 @@ export class RuntimeEmulatorCommands {
     this.sendToRenderer('emulator:pane-focus', { worktreeId })
   }
 
-  private notifyRendererEmulatorAutoAttach(worktreeId: string, info: EmulatorSessionInfo): void {
-    this.sendToRenderer('ui:emulatorAutoAttach', { worktreeId, info })
+  private notifyRendererEmulatorAutoAttach(
+    worktreeId: string,
+    info: EmulatorSessionInfo,
+    previousStreamUrl?: string,
+    repairError?: string
+  ): void {
+    this.sendToRenderer('ui:emulatorAutoAttach', {
+      worktreeId,
+      info,
+      previousStreamUrl,
+      repairError
+    })
   }
 
   async emulatorExecRaw(params: {
