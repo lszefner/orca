@@ -48,6 +48,7 @@ export class ClaudeRuntimeAuthService {
       ...args,
       saveAccounts: (accounts) => store.updateSettings({ claudeManagedAccounts: accounts })
     })
+    this.router.startSavedAccountChecks()
     installClaudeProfileRouter(
       this.router,
       new ClaudeProjectAccounts(this.dataRoot, store, this.router)
