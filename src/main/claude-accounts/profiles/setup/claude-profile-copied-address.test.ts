@@ -54,7 +54,7 @@ function launchRouter(
     job
   ) => provisionClaudeAccountProfile({ ...job, installHooks: null })
 ) {
-  return new ClaudeProfileRouter({
+  const router = new ClaudeProfileRouter({
     dataRoot: f.dataRoot,
     userHome: f.userHome,
     env,
@@ -78,7 +78,24 @@ function launchRouter(
     }),
     runSetup
   })
+  router.startSavedAccountChecks()
+  return router
 }
+
+it('leaves saved profiles untouched when only resolving account routes', async () => {
+  const router = new ClaudeProfileRouter({
+    dataRoot: f.dataRoot,
+    userHome: f.userHome,
+    env: {},
+    getSettings: () => {
+      throw new Error('unexpected account enumeration')
+    }
+  })
+  const saved = vi.spyOn(router, 'savedAccounts')
+  await new Promise((resolve) => setImmediate(resolve))
+  expect(saved).not.toHaveBeenCalled()
+  expect(existsSync(f.marker)).toBe(false)
+})
 
 it('keeps the empty override through sync and respects a later edit', async () => {
   f.write({ MAX_THINKING_TOKENS: 8000, DISABLE_TELEMETRY: true })
