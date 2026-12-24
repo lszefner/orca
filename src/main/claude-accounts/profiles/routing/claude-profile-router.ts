@@ -97,6 +97,9 @@ export class ClaudeProfileRouter {
           }
         })
     this.setup = new profileLifecycle.ClaudeProfileSetup(args, this, this.envReady, this.homesCache)
+  }
+
+  startSavedAccountChecks(): void {
     void this.envReady
       .then(() => checkSavedAccounts(this))
       .catch(() => console.warn('[claude-profile] Could not check saved accounts'))
