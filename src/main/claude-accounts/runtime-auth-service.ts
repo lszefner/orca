@@ -37,6 +37,7 @@ export class ClaudeRuntimeAuthService {
   ) {
     const args = { getSettings: () => store.getSettings(), dataRoot: this.dataRoot }
     this.router = new ClaudeProfileRouter(args)
+    this.router.startSavedAccountChecks()
     installClaudeProfileRouter(
       this.router,
       new ClaudeProjectAccounts(this.dataRoot, store, this.router)

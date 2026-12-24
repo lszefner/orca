@@ -1,5 +1,5 @@
 import * as publication from '../../../plugins/installation/plugin-atomic-file-write'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -41,7 +41,7 @@ function launchRouter(
     job
   ) => provisionClaudeAccountProfile({ ...job, installHooks: null })
 ) {
-  return new ClaudeProfileRouter({
+  const router = new ClaudeProfileRouter({
     dataRoot: f.dataRoot,
     userHome: f.userHome,
     env,
@@ -65,7 +65,24 @@ function launchRouter(
     }),
     runSetup
   })
+  router.startSavedAccountChecks()
+  return router
 }
+
+it('leaves saved profiles untouched when only resolving account routes', async () => {
+  const router = new ClaudeProfileRouter({
+    dataRoot: f.dataRoot,
+    userHome: f.userHome,
+    env: {},
+    getSettings: () => {
+      throw new Error('unexpected account enumeration')
+    }
+  })
+  const saved = vi.spyOn(router, 'savedAccounts')
+  await new Promise((resolve) => setImmediate(resolve))
+  expect(saved).not.toHaveBeenCalled()
+  expect(existsSync(f.marker)).toBe(false)
+})
 
 it.each([false, true])('finishes an interrupted update after restart (%s)', async (emptied) => {
   const pending = join(dirname(f.marker), 'address-pending.json')
