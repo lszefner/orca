@@ -112,6 +112,17 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
     const original = '94add50c7799fca3e5cd7ff91d262d1d4b155bf3d23f907862af7d9fde88fe8b'
     const bound = adopt({ ...legacyManaged, projectIdentity: original })
     const unbound = adopt(legacyManaged)
+    settings.claudeProjectSeparationEnabled = false
+    await expect(routes.configured()).resolves.toBe(false)
+    await expect(routes.recipe(chat.location)).resolves.toBeUndefined()
+    await expect(routes.recipe(personal)).resolves.toBeUndefined()
+    await expect(routes.recipe(chat.location, unbound)).resolves.toBeUndefined()
+    await expect(routes.recipe(chat.location, bound)).resolves.toEqual(own)
+    await expect(routes.check()).resolves.toBeUndefined()
+    settings.claudeProjectSeparationEnabled = true
+    await expect(routes.configured()).resolves.toBe(true)
+    await expect(routes.check()).rejects.toThrow('Restart')
+    await expect(routes.recipe(personal)).resolves.toEqual(own)
     const keep = (record: typeof chat, verifiedProjectIdentity: string) =>
       applyAgentSessionOwnerProof(
         {

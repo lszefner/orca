@@ -49,10 +49,9 @@ export function claudeProjectIdentity(email?: string | null, orgId?: string | nu
 }
 
 function managedIdentity(account: ClaudeManagedAccount): string | undefined {
-  if (account.managedAuthRuntime !== 'wsl') {
-    return claudeProjectIdentity(account.email, account.organizationUuid)
-  }
-  return undefined
+  return account.managedAuthRuntime === 'wsl'
+    ? undefined
+    : claudeProjectIdentity(account.email, account.organizationUuid)
 }
 
 async function sameAccountHome(recorded: string, canonical: string): Promise<boolean> {
@@ -83,6 +82,9 @@ export class ClaudeProjectAccounts {
   }
 
   private async readPolicy(): Promise<z.infer<typeof policy> | null> {
+    if (this.store.getSettings().claudeProjectSeparationEnabled === false) {
+      return null
+    }
     const bytes = await readFile(this.configPath, 'utf8').catch((error: NodeJS.ErrnoException) => {
       if (error.code === 'ENOENT') {
         return null
