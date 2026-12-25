@@ -399,7 +399,7 @@
 8 src/renderer/src/components/sidebar/worktree-list/drag/project-header-drag.ts
 2 src/renderer/src/components/sidebar/worktree-list/drag/use-native-autoscroll.ts
 2 src/renderer/src/components/sidebar/worktree-list/drag/use-pointer-autoscroll.ts
-2 src/renderer/src/components/sidebar/worktree-list/drag/use-pointer-drag.ts
+1 src/renderer/src/components/sidebar/worktree-list/drag/use-pointer-drag.ts
 1 src/renderer/src/components/sidebar/worktree-list/listing/use-reused-array-identity.ts
 1 src/renderer/src/components/sidebar/worktree-list/listing/use-sleeping-sweep-retention.ts
 1 src/renderer/src/components/sidebar/worktree-list/listing/use-sort-order.ts

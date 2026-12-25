@@ -1,10 +1,14 @@
+import { launchAccountFencedError } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
 import type { AgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import {
   keptProviderRelay,
   keptRunningProviderRelayPid,
   keptProviderRelaySpawnToken
 } from '../../../provider-relay/app-provider-relays'
-import { acquiredAgentSessionAccount } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
+import {
+  acquiredAgentSessionAccount,
+  type ClaudeAccountRecipe
+} from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
 import {
   agentSessionRunPlacement,
   relayedPlacementRootExited
@@ -81,4 +85,23 @@ export async function claudeProjectLaunch(record: AgentSessionRecord, keptHome?:
       return recipe.route === 'managed' ? { ...clean, CLAUDE_CONFIG_DIR: recipe.home } : clean
     }
   }
+}
+
+export function bindClaudeProjectAccount(
+  pinned?: ClaudeAccountRecipe,
+  target?: ClaudeAccountRecipe
+) {
+  if (
+    pinned &&
+    target &&
+    (target.home !== pinned.home ||
+      target.route !== pinned.route ||
+      (target.route === 'managed' &&
+        pinned.route === 'managed' &&
+        target.accountId !== pinned.accountId) ||
+      (target.route === 'system' && target.configDir !== null))
+  ) {
+    throw launchAccountFencedError()
+  }
+  return pinned ?? target
 }
