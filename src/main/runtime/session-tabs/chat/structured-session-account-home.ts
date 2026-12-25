@@ -102,11 +102,8 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     if (!metadata?.launchFollowsSelection?.() && !beforeFirstTurn) {
       return null
     }
-    const read = this.structuredAgentAccountHomeResolver(
-      provider,
-      '',
-      beforeFirstTurn ? 'catalog' : purpose
-    )
+    const mode = beforeFirstTurn ? 'catalog' : purpose
+    const read = this.structuredAgentAccountHomeResolver(provider, '', mode)
     const launchEnv = this.structuredAgentLaunchEnv(provider, this.requireStore().getSettings())
     return (await read?.({ launchEnv, location }, undefined, record)) ?? null
   }
@@ -320,9 +317,7 @@ export abstract class OrcaRuntimeWithStructuredSessionAccountHome extends OrcaRu
     // Read and catalog lookups still await the initial host account push (null = no agent prep).
     await this.accounts.prepareHostAgentLaunch(purpose === 'launch' ? agent : null)
     const launchEnv = this.structuredAgentLaunchEnv(agent, this.requireStore().getSettings())
-    return resolveAccountHome(
-      { launchEnv, location: scope?.location ?? null },
-      scope?.permissionMode
-    )
+    const location = scope?.location ?? null
+    return resolveAccountHome({ launchEnv, location }, scope?.permissionMode)
   }
 }

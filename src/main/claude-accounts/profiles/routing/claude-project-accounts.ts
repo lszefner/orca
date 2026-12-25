@@ -288,7 +288,7 @@ export async function unprotectedClaudeCuts<T extends { record?: AgentSessionRec
   cuts: readonly T[]
 ): Promise<T[]> {
   const protectedCuts = await Promise.all(
-    cuts.map(({ record }) => record && protectsClaudeProject(record))
+    cuts.map(async ({ record }) => record && protectsClaudeProject(record))
   )
   return cuts.filter((_, index) => !protectedCuts[index])
 }

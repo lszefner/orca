@@ -28732,7 +28732,11 @@
       "personalOrganization": "Personal",
       "signedInAsOther": "Signed in as {{value0}} instead. Sign in again to use this account",
       "signedInAsOtherInfo": "Needs attention · Signed in as {{value0}} instead",
-      "signedInAsOtherShort": "Signed in as {{value0}} instead"
+      "signedInAsOtherShort": "Signed in as {{value0}} instead",
+      "separation": {
+        "title": "Separate Claude accounts by project",
+        "help": "Turn off to use the selected account for new chats and workers in every project. Existing project chats keep their account."
+      }
     },
     "codex": {
       "signInAgain": "Sign in again",
