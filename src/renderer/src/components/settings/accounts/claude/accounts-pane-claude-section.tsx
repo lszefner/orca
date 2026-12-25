@@ -6,6 +6,8 @@ import {
   clearsHiddenWslLanes,
   systemDefaultCandidates
 } from '../scope/system-default-lanes'
+import { Label } from '../../../ui/label'
+import { Switch } from '../../../ui/switch'
 import { Button } from '../../../ui/button'
 import { ClaudeIcon } from '../../../status-bar/accounts/provider-icons'
 import type { AccountsPaneSectionModel } from '../accounts-pane-types'
@@ -139,6 +141,29 @@ function ClaudeAccounts({
           <AccountRosterStatus model={model} />
         ) : (
           <>
+            {!isRemoteAccountScope && accountRuntime.runtime === 'host' && (
+              <div className="flex items-center justify-between gap-4 py-3">
+                <div className="space-y-1">
+                  <Label htmlFor="claude-project-separation">
+                    {t('accounts.claude.separation.title', 'Separate Claude accounts by project')}
+                  </Label>
+                  <p id="claude-project-separation-help" className="text-xs text-muted-foreground">
+                    {t(
+                      'accounts.claude.separation.help',
+                      'Turn off to use the selected account for new chats and workers in every project. Existing project chats keep their account.'
+                    )}
+                  </p>
+                </div>
+                <Switch
+                  id="claude-project-separation"
+                  aria-describedby="claude-project-separation-help"
+                  checked={settings.claudeProjectSeparationEnabled !== false}
+                  onCheckedChange={(checked) =>
+                    updateSettings({ claudeProjectSeparationEnabled: checked })
+                  }
+                />
+              </div>
+            )}
             <SavedAccountList
               {...orderedAccountList(
                 model.accountOrder,
