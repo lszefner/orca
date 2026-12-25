@@ -1,5 +1,4 @@
-import { launchAccountFencedError } from '../../../native-chat/agent-session-wire/providers/structured-agent-session-adapter-errors'
-import { claudeProjectLaunch } from './claude-project-launch'
+import { bindClaudeProjectAccount, claudeProjectLaunch } from './claude-project-launch'
 import { claudeBotSessionOptions } from './claude-bot-session-options'
 import { withSessionMcpToolsEnv } from '../../../mcp-servers/session-mcp-tools'
 import {
@@ -15,11 +14,7 @@ import { getClaudeProfileRouter } from '../../../claude-accounts/profiles/routin
 import { requireLegacyAgentSessionAccountHome } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-account-home'
 import { keptClaudeAgentAccountHome } from '../../relay/claude-kept-agent-account'
 import { claudeStructuredPermissionOptions } from './claude-structured-permission-options'
-import {
-  agentSessionProviderHandleKey,
-  agentSessionProviderHandleRoot,
-  claudeProviderHandleLeafUuid
-} from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle-encoding'
+import * as handles from '../../../../shared/agent-session/lifecycle/provider-handles/agent-session-provider-handle-encoding'
 import type { ClaudeStructuredAuthPolicy } from '../../../claude-accounts/runtime-auth/claude-structured-auth-policy'
 import {
   claudeChildEnvAsync,
@@ -106,16 +101,17 @@ export async function resolveClaudeStructuredInvocation(
   resolvedSources?: ClaudeChildEnvSources,
   options?: Parameters<typeof claudeChildEnvAsync>[2]
 ): Promise<ClaudeStructuredInvocation> {
+  function checkCurrent() {
+    assertStructuredAgentResolutionCurrent(deps.operation)
+    deps.signal?.throwIfAborted()
+  }
   const sources = resolvedSources ?? (await resolveClaudeChildEnvSources(deps))
-  assertStructuredAgentResolutionCurrent(deps.operation)
-  deps.signal?.throwIfAborted()
+  checkCurrent()
   const auth = await deps.resolveAuthPolicy()
-  assertStructuredAgentResolutionCurrent(deps.operation)
-  deps.signal?.throwIfAborted()
+  checkCurrent()
   // Preserve proxy credentials alongside ANTHROPIC_BASE_URL for every account.
   const env = await claudeChildEnvAsync(sources, decorateEnv, options)
-  assertStructuredAgentResolutionCurrent(deps.operation)
-  deps.signal?.throwIfAborted()
+  checkCurrent()
   return { command: sources.command, prefixArgs: sources.prefixArgs, env, account: auth.account }
 }
 
@@ -132,8 +128,8 @@ export function claudeStructuredLaunchPart(
     if (
       head &&
       (!identity.providerHandle ||
-        agentSessionProviderHandleRoot(identity.providerHandle) !==
-          agentSessionProviderHandleRoot(head))
+        handles.agentSessionProviderHandleRoot(identity.providerHandle) !==
+          handles.agentSessionProviderHandleRoot(head))
     ) {
       throw new Error('claude durable resume identity changed before spawn')
     }
@@ -163,20 +159,7 @@ export function claudeStructuredLaunchPart(
     const target = basis.targetAccount
       ? await prepareClaudeTarget(router, basis, sources, !!keptAccountHome, followDesktopSelection)
       : undefined
-    const pinned = project.recipe
-    if (
-      pinned &&
-      target &&
-      (target.home !== pinned.home ||
-        target.route !== pinned.route ||
-        (target.route === 'managed' &&
-          pinned.route === 'managed' &&
-          target.accountId !== pinned.accountId) ||
-        (target.route === 'system' && target.configDir !== null))
-    ) {
-      throw launchAccountFencedError()
-    }
-    const bound = pinned ?? target
+    const bound = bindClaudeProjectAccount(project.recipe, target)
     const probeLaunch = await claudeAccountProbe(
       sources,
       cwd,
@@ -208,7 +191,7 @@ export function claudeStructuredLaunchPart(
     })
     const permission = claudeStructuredPermissionOptions(basis.permissionMode ?? 'ask')
     // --resume fails without a transcript; --session-id collides with an existing one.
-    const leafUuid = head && continuesChain ? claudeProviderHandleLeafUuid(head) : null
+    const leafUuid = head && continuesChain ? handles.claudeProviderHandleLeafUuid(head) : null
     // Each start appends a resume, so what began the conversation is the link before them.
     const origin = active.handleChain.findLast((link) => link.origin !== 'resumed')?.origin
     const { hasTranscript } = deps
@@ -328,7 +311,7 @@ export function claudeStructuredLaunchPart(
         ...(delivered.appBound ? { appBoundGrants: true as const } : {}),
         ...(sources.configuredProgram ? { configuredProgram: sources.configuredProgram } : {}),
         ...(fork && head && !continuesChain
-          ? { forkedFromKey: agentSessionProviderHandleKey(head) }
+          ? { forkedFromKey: handles.agentSessionProviderHandleKey(head) }
           : {})
       },
       env: withSessionMcpToolsEnv(baseEnv, delivered),
