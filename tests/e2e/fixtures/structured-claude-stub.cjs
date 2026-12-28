@@ -282,7 +282,9 @@ function startTurn(frame) {
   const pluginUi = prompt.includes('plugin-ui')
   // A line `reply: <markdown>` is answered with that text.
   const asked = promptText(frame.message).match(/^reply: (.+)$/m)?.[1]
-  const replyText = workspaceProfile ? `Reply from ${workspaceProfile} profile.` : asked ?? (prompt.includes('long-reply') ? longReply() : 'Stub reply.')
+  const replyText = workspaceProfile
+    ? `Reply from ${workspaceProfile} profile.`
+    : (asked ?? (prompt.includes('long-reply') ? longReply() : 'Stub reply.'))
   if (prompt.includes('plugin-focus')) {
     write({
       type: 'system',

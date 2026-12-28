@@ -62,7 +62,9 @@ export class StructuredAgentAccountHomes {
         location
       }: Pick<StructuredAgentAccountHomeRequest, 'launchEnv'> &
         Partial<Pick<StructuredAgentAccountHomeRequest, 'location'>>,
-      permissionMode?: string, prior?: AgentSessionRecord) => {
+      permissionMode?: string,
+      prior?: AgentSessionRecord
+    ) => {
       const project = await claudeProjectHome(agent, location ?? null, prior)
       if (project) {
         return project

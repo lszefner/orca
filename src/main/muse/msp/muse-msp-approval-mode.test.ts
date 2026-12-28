@@ -498,7 +498,7 @@ describe('Muse approval mode over real stdio MSP JSON-RPC', () => {
           blocks: [{ type: 'text', text: 'Steer after mode sync' }]
         },
         admitFreshInput: async (enqueue, _signal, kind) => {
-          syncedKinds.push(kind ?? 'fresh')
+          syncedKinds.push(typeof kind === 'object' ? 'verify' : (kind ?? 'fresh'))
           return enqueue(saved, false)
         }
       })
@@ -519,7 +519,7 @@ describe('Muse approval mode over real stdio MSP JSON-RPC', () => {
             saved = 'ask'
           },
           admitFreshInput: async (enqueue, _signal, kind) => {
-            admittedKinds.push(kind ?? 'fresh')
+            admittedKinds.push(typeof kind === 'object' ? 'verify' : (kind ?? 'fresh'))
             return enqueue(saved, false)
           }
         })

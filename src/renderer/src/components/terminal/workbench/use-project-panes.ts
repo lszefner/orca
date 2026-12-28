@@ -1,4 +1,4 @@
-import { selectFolderWorkspaceOnHost } from '@/store/folder-workspaces/folder-workspace-record-index'
+import { selectFolderWorkspaceOnHost } from '@/store/workspaces/catalog/folder-workspace-record-index'
 import { findIndexedRepoOwnerForHost } from '@/lib/workspace/ownership/repo-owner-index'
 import { activateProjectPane as activate, gitPaneOwner } from './project-pane-activation'
 import { useRetainProjectWorktree } from './use-retain-project-worktree'
