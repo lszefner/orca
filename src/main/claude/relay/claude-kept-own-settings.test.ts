@@ -5,7 +5,6 @@ import type { ClaudeSession } from '../structured/claude-structured-session-stat
 import { claudeStructuredPermissionOptions } from '../structured/launch/claude-structured-permission-options'
 import type { RelayedProviderChild } from '../../provider-relay/relayed-provider-child'
 import {
-  CLAUDE_RELAY_KEEP,
   claudeKeptLaunchOutgrown,
   claudeLaunchToolsKey,
   claudeRelayKeepFor,
