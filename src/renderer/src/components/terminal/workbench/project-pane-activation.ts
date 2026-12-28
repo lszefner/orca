@@ -1,5 +1,5 @@
 import { parseWorkspaceKey } from '../../../../../shared/workspace/identity/workspace-scope'
-import { resolveQualifiedIndexedFolderWorkspace } from '@/store/folder-workspaces/folder-workspace-record-index'
+import { resolveQualifiedIndexedFolderWorkspace } from '@/store/workspaces/catalog/folder-workspace-record-index'
 import { resolveProjectPaneWorktree } from '@/lib/workspace/activation/worktree-activation'
 import { worktreeOwnerIdentity } from '@/lib/workspace/ownership/workspace-catalog-owner-index'
 import { selectWorktreesByRepo } from '@/store/workspaces/catalog/workspace-record-fields'

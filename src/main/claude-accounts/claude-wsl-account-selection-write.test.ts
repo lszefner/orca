@@ -96,6 +96,9 @@ const select = (id: string) => {
 
 const startService = () =>
   new ClaudeRuntimeAuthService({
+    getRepos: () => [],
+    getProjectGroups: () => [],
+    getFolderWorkspaces: () => [],
     updateSettings: vi.fn(),
     getSettings: () => ({
       ...getDefaultSettings(wsl.home),

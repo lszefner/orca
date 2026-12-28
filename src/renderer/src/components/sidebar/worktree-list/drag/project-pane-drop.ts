@@ -4,7 +4,7 @@ import { useAppStore } from '@/store'
 import {
   resolveQualifiedIndexedFolderWorkspace,
   selectFolderWorkspaceCopies
-} from '@/store/folder-workspaces/folder-workspace-record-index'
+} from '@/store/workspaces/catalog/folder-workspace-record-index'
 import { selectWorktreesByRepo } from '@/store/workspaces/catalog/workspace-record-fields'
 import { parseWorkspaceKey } from '../../../../../../shared/workspace/identity/workspace-scope'
 import { resolveDropZone } from '@/components/tab-group/drag/tab-drop-zone'

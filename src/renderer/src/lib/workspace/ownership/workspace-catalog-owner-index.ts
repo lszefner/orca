@@ -29,7 +29,7 @@ export function buildCatalogOwnerIndex<
   return next
 }
 
-function worktreeOwnerIdentity(
+export function worktreeOwnerIdentity(
   owner: Pick<Worktree, 'repoId' | 'hostId' | 'runtimeOwnerEnvironmentId'>
 ): string {
   return JSON.stringify([
