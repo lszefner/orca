@@ -5,7 +5,7 @@ import {
   detectSafari,
   selectFirefox
 } from './browser-cookie-detection'
-import { CHROMIUM_BROWSERS, type DetectedBrowser } from './browser-cookie-source-profiles'
+import { CHROMIUM_COOKIE_BROWSERS, type DetectedBrowser } from './browser-cookie-source-profiles'
 
 // Apart from browser-cookie-detection so workers that only scan never bundle the cookie worker client.
 export async function detectAvailableFirefox(options?: {
@@ -34,13 +34,13 @@ export async function detectInstalledBrowserByFamily(
   if (family === 'safari') {
     return detectSafari()
   }
-  const chromium = CHROMIUM_BROWSERS.find((browser) => browser.family === family)
+  const chromium = CHROMIUM_COOKIE_BROWSERS.find((browser) => browser.family === family)
   return chromium ? detectChromiumBrowser(chromium, options) : null
 }
 
 export async function detectInstalledBrowsers(): Promise<DetectedBrowser[]> {
   const detected: DetectedBrowser[] = []
-  for (const browser of CHROMIUM_BROWSERS) {
+  for (const browser of CHROMIUM_COOKIE_BROWSERS) {
     const found = await detectChromiumBrowser(browser)
     if (found) {
       detected.push(found)
