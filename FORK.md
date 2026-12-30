@@ -14,6 +14,8 @@ Test both toggle directions with disposable profiles, including selection of the
 
 Keep multiple projects open side by side, including sidebar drops, split placement, independent focus, switching and layout restoration. Preserve workspace ownership across hosts. Check that hiding or removing a project cannot expose a different owner's pane.
 
+In split-pane search, show matching workspaces above files. When both match and no agent or action matches, Enter opens the workspace even after files load. Keep file-only search, arrow selection and the empty picker intact. Run the maintenance workspace-search scenario before installing.
+
 ## Dia browser import
 
 Keep existing Dia profile detection and cookie import when compatible. This is optional if upstream changes make it impractical. Prioritize project panes and Claude routing.

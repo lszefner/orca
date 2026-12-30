@@ -315,14 +315,6 @@ export function SplitPaneLanding({
                     ))}
                   </CommandGroup>
                 ) : null}
-                {worktreePath ? (
-                  <LandingFileResults
-                    worktreeId={worktreeId}
-                    worktreePath={worktreePath}
-                    query={query}
-                    onResultsChange={highlightFirstRow}
-                  />
-                ) : null}
                 {projectPanes && matches?.length ? (
                   <CommandGroup heading={t('dashboard.sidebar.workspaces', 'Workspaces')}>
                     {matches.map((owner) => {
@@ -340,6 +332,14 @@ export function SplitPaneLanding({
                       )
                     })}
                   </CommandGroup>
+                ) : null}
+                {worktreePath ? (
+                  <LandingFileResults
+                    worktreeId={worktreeId}
+                    worktreePath={worktreePath}
+                    query={query}
+                    onResultsChange={highlightFirstRow}
+                  />
                 ) : null}
               </CommandList>
             </Command>
