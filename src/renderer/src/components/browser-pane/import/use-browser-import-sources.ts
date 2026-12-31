@@ -35,6 +35,7 @@ function useImportPolicy() {
 
 function useInstalledSources(
   {
+    initialCategories,
     detectedBrowsers: propBrowsers,
     detectedBrowsersLoaded: propLoaded,
     onFetchDetectedBrowsers
@@ -51,7 +52,12 @@ function useInstalledSources(
   const sourceMachine = useAppStoreKey('detectedBrowsersHost', (host) =>
     propBrowsers ? undefined : host?.machine
   )
-  const detectedBrowsers = propBrowsers ?? storeBrowsers ?? EMPTY_BROWSERS
+  const browsers = propBrowsers ?? storeBrowsers ?? EMPTY_BROWSERS
+  const detectedBrowsers = useMemo(
+    () =>
+      initialCategories?.cookies === false ? browsers.filter((b) => b.family !== 'dia') : browsers,
+    [browsers, initialCategories?.cookies]
+  )
   const detectedBrowsersLoaded = propLoaded ?? storeLoaded
 
   const groups = useMemo(

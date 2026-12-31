@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect } from 'react'
+import { useDragClickSuppression } from './use-drag-click-suppression'
+import { useCallback, useLayoutEffect } from 'react'
 import type React from 'react'
 import type { Worktree } from '../../../../../../shared/worktree/types'
 import { getWorktreeHostIdentity } from '../../../../../../shared/worktree/host-qualified-identity'
@@ -20,6 +21,7 @@ import type { WorktreeDragSession } from './use-session'
 import { useWorktreePointerDragAutoscroll } from './use-pointer-autoscroll'
 import { useWorktreePointerDragWindowEvents } from './use-pointer-window-events'
 import type { WorktreeLift } from './lifted-workspace-rows'
+import { projectPaneDragOwner } from './project-pane-drop'
 import { flushWorktreePointerDragFrame } from './pointer-flush'
 import { isMultiCardDrag } from './status-target'
 import { EMPTY_WORKTREE_DRAG_PREVIEW_OFFSETS, type WorktreePointerDrag } from './row-state'
@@ -62,7 +64,7 @@ export function useWorktreePointerDrag(args: {
   const {
     dropHighlight,
     worktreePointerDragRef,
-    suppressWorktreeClickUntilRef,
+    suppressedPointerIdsRef,
     setWorktreeDragState,
     setWorktreeLift,
     setDragOverStatus,
@@ -150,7 +152,6 @@ export function useWorktreePointerDrag(args: {
       drag.preview = preview
       drag.previewOffsetX = offsetX
       drag.previewOffsetY = offsetY
-      suppressWorktreeClickUntilRef.current = window.performance.now() + 500
       setSidebarPointerDragDocumentStyles(true)
       session.worktreeDragSessionRef.current = {
         draggingWorktreeId: drag.worktreeKey,
@@ -185,8 +186,7 @@ export function useWorktreePointerDrag(args: {
       scheduleWorktreePointerDragFrame,
       session,
       setWorktreeDragState,
-      startWorktreePointerAutoscroll,
-      suppressWorktreeClickUntilRef
+      startWorktreePointerAutoscroll
     ]
   )
 
@@ -251,6 +251,7 @@ export function useWorktreePointerDrag(args: {
         worktreeKey,
         draggedIds,
         pickedCopies: draggedCopies,
+        projectPaneOwner: draggedCopies.length === 1 ? projectPaneDragOwner(worktree) : undefined,
         draggedCopies: reorderDraggedCopies,
         reorderDraggedIds,
         reorderDraggedKeys,
@@ -279,16 +280,7 @@ export function useWorktreePointerDrag(args: {
     ]
   )
 
-  const handleWorktreeRowClickCapture = useCallback(
-    (event: React.MouseEvent<HTMLDivElement>) => {
-      if (window.performance.now() >= suppressWorktreeClickUntilRef.current) {
-        return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-    },
-    [suppressWorktreeClickUntilRef]
-  )
+  const handleWorktreeRowClickCapture = useDragClickSuppression(suppressedPointerIdsRef)
 
   useWorktreePointerDragWindowEvents({
     ctx,
@@ -298,20 +290,6 @@ export function useWorktreePointerDrag(args: {
     onWorkspaceBoardDragPreviewCommit,
     onDropWorktreesOnWorkspaceBoard
   })
-
-  useEffect(() => {
-    const handleClick = (event: MouseEvent): void => {
-      if (window.performance.now() >= suppressWorktreeClickUntilRef.current) {
-        return
-      }
-      event.preventDefault()
-      event.stopPropagation()
-      event.stopImmediatePropagation()
-    }
-
-    document.addEventListener('click', handleClick, true)
-    return () => document.removeEventListener('click', handleClick, true)
-  }, [suppressWorktreeClickUntilRef])
 
   return { handleWorktreeRowPointerDown, handleWorktreeRowClickCapture }
 }

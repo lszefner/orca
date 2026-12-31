@@ -2,7 +2,7 @@ import { access, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { firefoxFolderLabels } from '#shared/browser/import/firefox-profile-labels'
 import {
-  CHROMIUM_BROWSERS,
+  CHROMIUM_COOKIE_BROWSERS,
   browserRootPath,
   discoverChromiumProfiles,
   discoverFirefoxProfiles,
@@ -163,11 +163,8 @@ export async function detectSafari(options?: {
 
 async function resolveChromiumCookiesPathAsync(profileDir: string): Promise<string | null> {
   for (const candidate of [join(profileDir, 'Network', 'Cookies'), join(profileDir, 'Cookies')]) {
-    try {
-      await access(candidate)
+    if (await hasRegularFile(candidate)) {
       return candidate
-    } catch {
-      /* try next candidate */
     }
   }
   return null
@@ -199,14 +196,15 @@ function pickPreferredEntry<T extends { profile: { directory: string } }>(
 }
 
 export async function detectChromiumBrowser(
-  browser: (typeof CHROMIUM_BROWSERS)[number],
+  browser: (typeof CHROMIUM_COOKIE_BROWSERS)[number],
   options?: { requireCookies?: boolean; profileDirectory?: string }
 ): Promise<DetectedBrowser | null> {
   const root = await browserRootPath(browser)
   if (!root) {
     return null
   }
-  const requireCookies = options?.requireCookies !== false
+  const cookiesOnly = browser.family === 'dia'
+  const requireCookies = cookiesOnly || options?.requireCookies !== false
   const {
     profiles: candidates,
     preferredDirectories,
@@ -216,7 +214,7 @@ export async function detectChromiumBrowser(
     const profileDir = join(root, profile.directory)
     const [cookiesPath, passwords, history, extensions] = await Promise.all([
       resolveChromiumCookiesPathAsync(profileDir),
-      hasAnyFileAsync(profileDir, ['Login Data', 'Login Data For Account']),
+      cookiesOnly ? false : hasAnyFileAsync(profileDir, ['Login Data', 'Login Data For Account']),
       !requireCookies && hasRegularFile(join(profileDir, 'History')),
       !requireCookies && hasAnyFileAsync(profileDir, ['Preferences', 'Secure Preferences'])
     ])
@@ -285,7 +283,8 @@ export async function selectBrowserProfile(
   if (!isSafeBrowserProfileDirectory(profileDirectory)) {
     return null
   }
-  const requireCookies = options?.requireCookies !== false
+  const cookiesOnly = browser.family === 'dia'
+  const requireCookies = cookiesOnly || options?.requireCookies !== false
   if (browser.family === 'firefox') {
     const folder = browser.profileFolders?.get(profileDirectory)
     if (!folder) {
@@ -304,7 +303,7 @@ export async function selectBrowserProfile(
     return { ...browser, cookiesPath, selectedProfile: profileDirectory }
   }
 
-  const browserDef = CHROMIUM_BROWSERS.find((b) => b.family === browser.family)
+  const browserDef = CHROMIUM_COOKIE_BROWSERS.find((b) => b.family === browser.family)
   if (!browserDef) {
     return null
   }

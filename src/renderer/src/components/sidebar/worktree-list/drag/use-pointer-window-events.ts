@@ -145,6 +145,7 @@ export function useWorktreePointerDragWindowEvents(args: {
     window.addEventListener('pointermove', handlePointerMove, { capture: true })
     window.addEventListener('pointerup', handlePointerUp, { capture: true })
     window.addEventListener('pointercancel', handlePointerCancel, { capture: true })
+    window.addEventListener('lostpointercapture', handlePointerCancel, { capture: true })
     window.addEventListener('blur', handleBlur)
     return () => {
       removeAppKeyListener('keydown', handleKeyDown)
@@ -152,6 +153,7 @@ export function useWorktreePointerDragWindowEvents(args: {
       window.removeEventListener('pointermove', handlePointerMove, { capture: true })
       window.removeEventListener('pointerup', handlePointerUp, { capture: true })
       window.removeEventListener('pointercancel', handlePointerCancel, { capture: true })
+      window.removeEventListener('lostpointercapture', handlePointerCancel, { capture: true })
       window.removeEventListener('blur', handleBlur)
     }
   }, [

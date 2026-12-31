@@ -15,6 +15,8 @@ export type StructuredAgentSessionInputAdmission =
   | { kind: 'acquire'; reason?: StructuredAgentSessionAcquireReason }
   | { kind: 'sent'; response: Promise<unknown> }
 
+type AdmissionKind = 'fresh' | 'steer' | { verify: () => Promise<void> }
+
 /** The synchronous writer runs under host ordering; its response is awaited outside it. */
 export type StructuredAgentSessionAdmitFreshInput = (
   enqueue: (
@@ -23,14 +25,14 @@ export type StructuredAgentSessionAdmitFreshInput = (
     body?: AgentJournalMessageItem
   ) => StructuredAgentSessionInputAdmission,
   signal?: AbortSignal,
-  kind?: 'fresh' | 'steer'
+  kind?: AdmissionKind
 ) => Promise<StructuredAgentSessionInputAdmission>
 
 export type StructuredAgentSessionAdmitHostInput = (
   enqueue: Parameters<StructuredAgentSessionAdmitFreshInput>[0],
   signal: AbortSignal | undefined,
   prepare: (fence: number) => Promise<AgentJournalMessageItem>,
-  kind?: 'fresh' | 'steer'
+  kind?: AdmissionKind
 ) => ReturnType<StructuredAgentSessionAdmitFreshInput>
 
 export type StructuredAgentSessionContinueInput = (
@@ -55,19 +57,31 @@ export class StructuredAgentSessionInputNotAdmitted extends Error {
 /** Commit provider ownership in the same ordered step that checks the saved choice. */
 export async function admitStructuredAgentSessionInput(
   admit: StructuredAgentSessionAdmitFreshInput | undefined,
-  commit: () => void
+  commit: () => void,
+  verify?: () => Promise<void>
 ): Promise<void> {
   if (!admit) {
+    if (verify) {
+      await verify()
+    }
     commit()
     return
   }
+  let verified = !verify
+  const verifyBeforeCommit = async () => {
+    await verify?.()
+    verified = true
+  }
   const result = await admit(
     () => {
+      if (!verified) {
+        throw new Error('Input admission skipped verification.')
+      }
       commit()
       return { kind: 'sent', response: Promise.resolve() }
     },
     undefined,
-    'steer'
+    verify ? { verify: verifyBeforeCommit } : 'steer'
   )
   if (result.kind !== 'sent') {
     throw new StructuredAgentSessionInputNotAdmitted(

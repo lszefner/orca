@@ -1,3 +1,4 @@
+import { useProjectPanes } from './use-project-panes'
 import { useCallback, useEffect, useMemo } from 'react'
 import {
   showsWorkspaceCreateControl,
@@ -41,16 +42,30 @@ export function useTerminalWorkspaceProjection(controller: TerminalWorkspaceStor
     tabsByWorktree,
     workspaceSessionReady
   } = controller
+  const projectPanes = useProjectPanes(controller)
   const foregroundTerminalTabIds = useMemo(() => {
     const ids = new Set<string>()
     if (activeView === 'terminal' && activeTabType === 'terminal' && activeTabId) {
       ids.add(activeTabId)
     }
+    for (const id of projectPanes.visible.keys()) {
+      const tabId = controller.activeTabIdByWorktree[id]
+      if (tabId) {
+        ids.add(tabId)
+      }
+    }
     for (const portal of activityTerminalPortals) {
       ids.add(portal.tabId)
     }
     return Array.from(ids)
-  }, [activeTabId, activeTabType, activeView, activityTerminalPortals])
+  }, [
+    activeTabId,
+    activeTabType,
+    activeView,
+    activityTerminalPortals,
+    projectPanes.visible,
+    controller.activeTabIdByWorktree
+  ])
 
   useEffect(() => {
     setForegroundTerminalTabIds(foregroundTerminalTabIds)
@@ -163,6 +178,7 @@ export function useTerminalWorkspaceProjection(controller: TerminalWorkspaceStor
   )
 
   return {
+    projectPanes,
     foregroundTerminalTabIds,
     tabs,
     titlebarTabsTarget,

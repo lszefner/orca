@@ -32,6 +32,7 @@ import type { StructuredAgentSessionAcquireInput } from '../../../native-chat/ag
 import { stopAgentSessionProviderRoot } from '../../../native-chat/agent-session-wire/termination/structured-agent-session-provider-exit-proof'
 import { withAgentSessionCreatePhase } from '../../../observability/agent-session-instrumentation'
 import type { ClaudeStructuredLaunch } from './claude-structured-launch-resolution'
+import { proveClaudeProjectLaunch } from './claude-project-account-proof'
 import {
   CLAUDE_APPLY_FLAG_SETTINGS_CONTROL,
   CLAUDE_CACHED_FLAG_CHECK_BUDGET_MS,
@@ -90,6 +91,7 @@ export async function verifyClaudeTargetAuth(
 
 export type ClaudeAcquisitionLaunch = ClaudeStructuredLaunch & {
   savedOptions: Omit<ClaudeStructuredSpawnOptions, 'sdkOptions'>
+  projectProof?: Awaited<ReturnType<typeof proveClaudeProjectLaunch>>
 }
 
 export async function resolveClaudeAcquisitionLaunch(args: {
@@ -249,8 +251,13 @@ export async function resolveClaudeAcquisitionLaunch(args: {
         }
       }
     }
+    const projectProof = await proveClaudeProjectLaunch(launch).catch((error: unknown) => {
+      throw launchPreparationFailure(error)
+    })
+    acquisitions.assertCurrent(sessionId, attempt)
     return {
       ...launch,
+      projectProof,
       options: sdkOptions,
       savedOptions: { ...savedOptions, cliFlag: launch.cliFlag, flagSettingsControl }
     }

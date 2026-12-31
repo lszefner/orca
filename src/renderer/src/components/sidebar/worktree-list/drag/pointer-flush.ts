@@ -1,3 +1,4 @@
+import { canDragToProjectPane, projectPaneAt } from './project-pane-drop'
 import type React from 'react'
 import type { WorkspaceStatus } from '../../../../../../shared/worktree/types'
 import {
@@ -147,11 +148,14 @@ function placeWorktreePointerDrag(args: WorktreePointerDragFrameArgs): void {
     loseListPlace(args)
     return
   }
-  // Expose the board drop target when dragging starts, before the pointer reaches the sidebar edge.
+  const hit = document.elementFromPoint(drag.currentX, drag.currentY)
+  drag.canDropOnProjectPane ??= canDragToProjectPane(drag)
+  // The board covers the workbench. Keep panes reachable until the drag enters the board button.
   if (
     !drag.workspaceBoardDragPreviewRequested &&
     !args.workspaceBoardOpen &&
-    !hasWorkspaceKanbanSidebarDropBoard()
+    !hasWorkspaceKanbanSidebarDropBoard() &&
+    (!drag.canDropOnProjectPane || hit?.closest('[data-workspace-board-trigger]'))
   ) {
     drag.workspaceBoardDragPreviewRequested = true
     args.onWorkspaceBoardDragPreviewStart()
@@ -174,7 +178,7 @@ function placeWorktreePointerDrag(args: WorktreePointerDragFrameArgs): void {
     x: drag.currentX,
     y: drag.currentY
   }
-  if (boardTarget.status || boardTarget.isPinDrop) {
+  if (boardTarget.status || boardTarget.isPinDrop || projectPaneAt(hit)) {
     drag.reorderIntent = null
     drag.latestStatusDropTarget = null
     clearInsertionLine(args)

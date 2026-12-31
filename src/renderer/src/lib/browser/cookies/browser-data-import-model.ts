@@ -116,7 +116,10 @@ export function buildBrowserImportGroups(
         duplicate.duplicateName = true
       }
       const option: BrowserImportSourceOption = {
-        available: cookiesOnly ? COOKIES_ONLY : (profile.available ?? COOKIES_ONLY),
+        available:
+          cookiesOnly || browser.family === 'dia'
+            ? COOKIES_ONLY
+            : (profile.available ?? COOKIES_ONLY),
         key: `${machine ?? ''}\0${browser.family}\0${profile.directory}`,
         browserFamily: browser.family,
         browserLabel: browser.label,
@@ -171,11 +174,13 @@ export function defaultBrowserImportSourceOption(
   options: readonly BrowserImportSourceOption[],
   activeAccountEmail?: string | null
 ): BrowserImportSourceOption | null {
+  const dia = options.filter((option) => option.browserFamily === 'dia')
+  const eligible = dia.length ? dia : options
   const targetAccount = normalizeAccountEmail(activeAccountEmail)
   const matches = targetAccount
-    ? options.filter((option) => normalizeAccountEmail(option.account) === targetAccount)
+    ? eligible.filter((option) => normalizeAccountEmail(option.account) === targetAccount)
     : []
-  const candidates = matches.length ? matches : options
+  const candidates = matches.length ? matches : eligible
   const first = candidates[0]
   if (!first) {
     return null
