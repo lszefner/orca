@@ -35083,7 +35083,13 @@
       "sharingOn": "On",
       "project": "Project",
       "standaloneBot": "None (standalone)",
-      "secretGrantDetail": "Allow this bot to use this project secret during owner-approved runs."
+      "secretGrantDetail": "Allow this bot to use this project secret during owner-approved runs.",
+      "claudeAccount": {
+        "title": "Claude account",
+        "detail": "For new chats while Claude accounts are separated by project. Existing chats keep their account.",
+        "folder": "Follow project folders",
+        "work": "Always use work"
+      }
     },
     "items": {
       "activity": {

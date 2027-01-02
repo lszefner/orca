@@ -34,6 +34,7 @@ import { personWorkspaceKey } from '../../../../shared/workspace/identity/person
 import type { FolderWorkspace } from '../../../../shared/folder-workspaces/folder-workspace-types'
 import { ClaudeProjectAccounts, protectsClaudeProject } from './claude-project-accounts'
 import { ClaudeProfileRouter } from './claude-profile-router'
+import type { UnreadableBot } from '../../../persistence/loading-store/bot-state/bot-persistence'
 
 it('binds a linked worktree by the registered root and keeps its verified account after a restart', async () => {
   const temp = await mkdtemp(join(tmpdir(), 'orca-project-accounts-'))
@@ -99,11 +100,13 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
     })
     const homes = [botHome('work-bot'), botHome('plain-bot')]
     await Promise.all(homes.map(({ folderPath }) => mkdir(folderPath, { recursive: true })))
+    let unreadableBots: UnreadableBot[] = []
     const bots = homes.map(({ id }) => makeTestBot({ id, folderWorkspaceId: id }))
     const routes = new ClaudeProjectAccounts(
       temp,
       {
         getBots: () => bots,
+        getUnreadableBots: () => unreadableBots,
         getRepos: () => repos,
         getSettings: () => settings,
         getFolderWorkspaces: () => homes,
@@ -144,6 +147,20 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
     await expect(routes.recipe(workBot)).resolves.toBeUndefined()
     await expect(routes.recipe(workBot, boundToPersonal)).resolves.toEqual(own)
     settings.claudeProjectSeparationEnabled = true
+    unreadableBots = bots.splice(0)
+    await expect(routes.recipe(workBot)).rejects.toThrow('could not read this bot')
+    await expect(routes.recipe(inHome(folderWorkspaceKey('plain-bot')))).rejects.toThrow(
+      'could not read this bot'
+    )
+    await expect(routes.recipe(personal)).resolves.toEqual(own)
+    await expect(routes.recipe(workBot, boundToPersonal)).resolves.toEqual(own)
+    settings.claudeProjectSeparationEnabled = false
+    await expect(routes.recipe(workBot)).resolves.toBeUndefined()
+    settings.claudeProjectSeparationEnabled = true
+    bots.push(...homes.map(({ id }) => makeTestBot({ id, folderWorkspaceId: id })))
+    await expect(routes.recipe(workBot)).resolves.toEqual(own)
+    bots[0] = { ...bots[0], claudeAccount: 'work' }
+    unreadableBots = []
     await rm(join(temp, 'claude-project-accounts.json'))
     await expect(routes.recipe(workBot)).rejects.toThrow('always uses the work Claude account')
     await expect(routes.recipe(personal)).resolves.toBeUndefined()
@@ -289,6 +306,7 @@ it.runIf(process.platform === 'darwin')(
       temp,
       {
         getBots: () => [],
+        getUnreadableBots: () => [],
         getRepos: () => [],
         getSettings: () => settings,
         getFolderWorkspaces: () => [],

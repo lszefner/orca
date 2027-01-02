@@ -30,6 +30,9 @@ const BOT_SAVE_DOMAINS = [
   'botsPermissionDefaultMigrated'
 ] as const
 
+/** A saved bot this build can't read, as far as its home and account choice can be told. */
+export type UnreadableBot = Pick<Bot, 'folderWorkspaceId'> & { claudeAccount?: unknown }
+
 type CachedBots = {
   bots: readonly Bot[] | undefined
   botsNewerAgents: readonly Bot[] | undefined
@@ -113,6 +116,14 @@ export class BotPersistence {
     const bots = this.getBots()
     const drafts = this.runtime.state.botOfferDrafts
     return drafts ? bots.concat(Object.values(drafts)) : bots
+  }
+
+  getUnreadableBots(): UnreadableBot[] {
+    return (this.runtime.state.botsUnreadable ?? []).flatMap((raw) =>
+      isPlainRecord(raw) && typeof raw.folderWorkspaceId === 'string'
+        ? [{ folderWorkspaceId: raw.folderWorkspaceId, claudeAccount: raw.claudeAccount }]
+        : []
+    )
   }
 
   getBots(): Bot[] {

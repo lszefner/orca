@@ -29,7 +29,12 @@ import type { ClaudeProfileRouter } from './claude-profile-router'
 
 export type ClaudeProjectAccountStore = Pick<
   Store,
-  'getBots' | 'getSettings' | 'getRepos' | 'getFolderWorkspaces' | 'getProjectGroups'
+  | 'getBots'
+  | 'getUnreadableBots'
+  | 'getSettings'
+  | 'getRepos'
+  | 'getFolderWorkspaces'
+  | 'getProjectGroups'
 >
 
 const role = lazyZodSchema(() =>
@@ -145,9 +150,14 @@ export class ClaudeProjectAccounts {
     throw new Error('Orca could not identify the registered project for this Claude account.')
   }
 
-  private botUsesWork(workspaceId: string): boolean {
+  private botChoice(workspaceId: string): { usesWork: boolean; unreadable: boolean } {
     const home = physicalWorkspaceOf(workspaceId)
-    return botOfHomeWorkspace(this.store.getBots(), home)?.claudeAccount === 'work'
+    const bot = botOfHomeWorkspace(this.store.getBots(), home)
+    const unreadable = bot ? null : botOfHomeWorkspace(this.store.getUnreadableBots(), home)
+    return {
+      usesWork: (bot ?? unreadable)?.claudeAccount !== undefined,
+      unreadable: unreadable !== null
+    }
   }
 
   async configured(): Promise<boolean> {
@@ -239,7 +249,7 @@ export class ClaudeProjectAccounts {
     ) {
       throw new Error('Orca could not match this chat’s Claude account receipt.')
     }
-    const usesWork = this.botUsesWork(location.workspaceId)
+    const { usesWork, unreadable } = this.botChoice(location.workspaceId)
     if (!config) {
       if (
         usesWork &&
@@ -257,6 +267,11 @@ export class ClaudeProjectAccounts {
       // Both system and managed homes can change subscriptions without changing their path or ID.
       throw new Error(
         'Orca could not match this chat’s previous Claude account to a configured subscription.'
+      )
+    }
+    if (unreadable) {
+      throw new Error(
+        'Orca could not read this bot’s saved settings, so it cannot tell which Claude account to use.'
       )
     }
     const project = this.projectPath(location.workspaceId)

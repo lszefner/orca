@@ -59,7 +59,10 @@ describe('unreadable bot records', () => {
       shares: [{ kind: 'team', teamId: 'future-team' }],
       futureField: { keep: true }
     }
-    const unknownAgent = { ...makeTestBot({ id: 'future' }), agent: '123-future-agent' }
+    const unknownAgent = {
+      ...makeTestBot({ id: 'future', folderWorkspaceId: 'future-home', claudeAccount: 'work' }),
+      agent: '123-future-agent'
+    }
     seed({
       bots: [makeTestBot(), unreadable],
       botsNewerAgents: [unknownAgent]
@@ -67,6 +70,10 @@ describe('unreadable bot records', () => {
 
     const store = createStore()
     expect(store.getBots().map((bot) => bot.id)).toEqual(['bot-1'])
+    expect(store.getUnreadableBots()).toContainEqual({
+      folderWorkspaceId: 'future-home',
+      claudeAccount: 'work'
+    })
     store.saveBot({ ...store.getBots()[0]!, name: 'Renamed' })
     await quit(store)
     const saved = readPersistedState()
