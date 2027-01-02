@@ -61,7 +61,7 @@ const acquiredAccountSchema = lazyZodSchema(() =>
     })
     .strict()
 )
-export type AgentSessionAcquiredAccount = z.infer<typeof acquiredAccountSchema>
+type AgentSessionAcquiredAccount = z.infer<typeof acquiredAccountSchema>
 
 /** Only a well-formed, superseded desktop observation may be discarded without project policy. */
 export function staleUnboundClaudeAccount(record: AgentSessionRecord): boolean {

@@ -237,11 +237,11 @@ async function assertEffectiveSettings(connection: Connection, timeoutMs?: numbe
   }
 }
 
-export function prepareClaudeDispatch(
+export function prepareClaudeDispatch<Choices extends object>(
   session: ClaudeSession,
   content: readonly unknown[],
   input: Partial<StructuredAgentSessionDispatchInput>,
-  prepare: (() => Promise<{ steers: boolean }>) | undefined,
+  prepare: (() => Promise<Choices>) | undefined,
   checkTarget: () => void
 ) {
   const { verifyProjectAccount: verify, accountRecipe } = session.initialization
@@ -295,14 +295,14 @@ export function prepareClaudeDispatch(
       await validate()
       assertCurrent()
     }
-    const steers = (await prepare?.())?.steers ?? false
+    const choices: Partial<Choices> = (await prepare?.()) ?? {}
     input.signal?.throwIfAborted()
     if (!bound && verify) {
       await validate()
       input.signal?.throwIfAborted()
     }
     return {
-      steers,
+      ...choices,
       verify: bound ? validate : undefined,
       assertCurrent: bound ? assertCurrent : checkTarget
     }

@@ -27,7 +27,7 @@ type Operation = {
   done: Promise<void>
 }
 
-export function claudeNamingContextId(record: AgentSessionRecord): string {
+function claudeNamingContextId(record: AgentSessionRecord): string {
   const active = activeProviderContext(record)
   return (
     active.head?.handle.nativeId ??

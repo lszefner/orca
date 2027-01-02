@@ -6,7 +6,7 @@ import { FilePlus, Folder, Globe, Smartphone, TerminalSquare, X } from 'lucide-r
 import type { LucideIcon } from 'lucide-react'
 import { useAppStore } from '../../../store/index'
 import { useAppStoreEntry } from '@/store/use-app-store-keys'
-import { FLOATING_TERMINAL_WORKTREE_ID } from '../../../../../shared/workspace/identity/floating-workspace-id'
+import { FLOATING_TERMINAL_WORKTREE_ID } from '#shared/workspace/identity/floating-workspace-id'
 import {
   useOptionalShortcutLabel,
   useShortcutKeyComboDetails
@@ -195,8 +195,23 @@ export function SplitPaneLanding({
     }
   }
 
+  // Why: cmdk scrolls before the new highlight renders, so it reveals the previous row; correct it next frame.
+  const revealHighlight = (): void => {
+    requestAnimationFrame(() => {
+      const list = listRef.current
+      const row = list?.querySelector('[cmdk-item][aria-selected="true"]')
+      if (row && row === list?.querySelector('[cmdk-item]')) {
+        list.scrollTo({ top: 0 })
+      } else {
+        row?.scrollIntoView({ block: 'nearest' })
+      }
+    })
+  }
+
   const changeQuery = (next: string): void => {
     highlightMovedRef.current = false
+    // Why: a list left scrolled would hide the top matches, where agents are.
+    requestAnimationFrame(() => listRef.current?.scrollTo({ top: 0 }))
     setQuery(next)
   }
 
@@ -238,6 +253,7 @@ export function SplitPaneLanding({
             event.target.closest('[data-slot="command"]')
           ) {
             recordHighlightMove()
+            revealHighlight()
           }
         }
       }}
@@ -338,6 +354,7 @@ export function SplitPaneLanding({
                 ) : null}
                 {worktreePath ? (
                   <LandingFileResults
+                    groupId={groupId}
                     worktreeId={worktreeId}
                     worktreePath={worktreePath}
                     query={query}
