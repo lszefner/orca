@@ -27,6 +27,11 @@ import {
   acquiredAccountAcrossLease,
   withAcquiredAgentSessionAccount
 } from '../../../../shared/agent-session/lifecycle/accounts/agent-session-acquired-account'
+import { makeTestBot } from '../../../../shared/bots/core/bot.test-fixture'
+import { BotSchema } from '../../../../shared/bots/core/bot-record-schemas'
+import { folderWorkspaceKey } from '../../../../shared/workspace/identity/workspace-scope'
+import { personWorkspaceKey } from '../../../../shared/workspace/identity/person-workspace-key'
+import type { FolderWorkspace } from '../../../../shared/folder-workspaces/folder-workspace-types'
 import { ClaudeProjectAccounts, protectsClaudeProject } from './claude-project-accounts'
 import { ClaudeProfileRouter } from './claude-profile-router'
 
@@ -77,12 +82,31 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
       { id: 'work', path: workRepo, displayName: 'Work', badgeColor: '', addedAt: 1 },
       { id: 'personal', path: personalRepo, displayName: 'Personal', badgeColor: '', addedAt: 1 }
     ]
+    const botHome = (id: string): FolderWorkspace => ({
+      id,
+      projectGroupId: 'bots',
+      name: id,
+      folderPath: join(temp, '.orca', 'bots', id),
+      linkedTask: null,
+      comment: '',
+      isArchived: false,
+      isUnread: false,
+      isPinned: false,
+      sortOrder: 0,
+      lastActivityAt: 1,
+      createdAt: 1,
+      updatedAt: 1
+    })
+    const homes = [botHome('work-bot'), botHome('plain-bot')]
+    await Promise.all(homes.map(({ folderPath }) => mkdir(folderPath, { recursive: true })))
+    const bots = homes.map(({ id }) => makeTestBot({ id, folderWorkspaceId: id }))
     const routes = new ClaudeProjectAccounts(
       temp,
       {
+        getBots: () => bots,
         getRepos: () => repos,
         getSettings: () => settings,
-        getFolderWorkspaces: () => [],
+        getFolderWorkspaces: () => homes,
         getProjectGroups: () => []
       },
       router
@@ -98,6 +122,34 @@ it('binds a linked worktree by the registered root and keeps its verified accoun
       home: signInHome
     })
     await expect(routes.recipe(chat.location, chat)).rejects.toThrow('could not match')
+
+    const inHome = (workspaceId: string) => ({
+      ...chat.location,
+      workspaceKind: 'folder' as const,
+      workspaceId
+    })
+    const workBot = inHome(folderWorkspaceKey('work-bot'))
+    const boundToPersonal = withAcquiredAgentSessionAccount(
+      { ...chat, location: workBot },
+      { generation: 'first', recipe: (await routes.recipe(workBot))! }
+    )
+    bots[0] = { ...bots[0], claudeAccount: 'work' }
+    await expect(routes.recipe(workBot)).resolves.toEqual(work)
+    const teammate = { folderWorkspaceId: 'work-bot', botId: 'work-bot', accountId: 'mate' }
+    await expect(routes.recipe(inHome(personWorkspaceKey(teammate)))).resolves.toEqual(work)
+    await expect(routes.recipe(inHome(folderWorkspaceKey('plain-bot')))).resolves.toEqual(own)
+    await expect(routes.recipe(personal)).resolves.toEqual(own)
+    await expect(routes.recipe(workBot, boundToPersonal)).resolves.toEqual(own)
+    settings.claudeProjectSeparationEnabled = false
+    await expect(routes.recipe(workBot)).resolves.toBeUndefined()
+    await expect(routes.recipe(workBot, boundToPersonal)).resolves.toEqual(own)
+    settings.claudeProjectSeparationEnabled = true
+    await rm(join(temp, 'claude-project-accounts.json'))
+    await expect(routes.recipe(workBot)).rejects.toThrow('always uses the work Claude account')
+    await expect(routes.recipe(personal)).resolves.toBeUndefined()
+    await configure(workRoot)
+    expect(BotSchema.parse({ ...bots[0], claudeAccount: 'damaged' }).claudeAccount).toBe('work')
+    expect(BotSchema.parse(bots[1]).claudeAccount).toBeUndefined()
 
     const { projectIdentity: _work, ...legacySystem } = work!
     const { projectIdentity: _personal, ...legacyManaged } = own!
@@ -236,6 +288,7 @@ it.runIf(process.platform === 'darwin')(
     const routes = new ClaudeProjectAccounts(
       temp,
       {
+        getBots: () => [],
         getRepos: () => [],
         getSettings: () => settings,
         getFolderWorkspaces: () => [],

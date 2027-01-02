@@ -62,6 +62,7 @@ import { BotSharingGroup } from './BotSharingPage'
 import { useBotComputerName } from './BotComputerPage'
 import type { BotSettingsPage } from '@/lib/bots/settings/bot-settings-place'
 import { SettingsControlsOffContext, SettingsInsetGroup, SettingsInsetRow } from './BotSettingsRows'
+import { BotClaudeAccountRow } from './BotClaudeAccountRow'
 import { BotItemsSettingsGroup } from './BotItemsSettingsGroup'
 import { BotWorkChoiceRows } from '../../settings/bots/BotWorkChoiceRows'
 import { BotProjectBindingGroup } from './BotProjectBindingGroup'
@@ -361,6 +362,7 @@ export function BotSettingsRoot({
           page="permissions"
           onOpen={() => open('permissions')}
         />
+        {bot.hostId === 'local' ? <BotClaudeAccountRow bot={bot} update={update} /> : null}
         <SettingsInsetRow
           icon={bot.hostId === 'local' ? <Laptop /> : <Server />}
           title={t('bots.settingsView.computer', 'Computer')}

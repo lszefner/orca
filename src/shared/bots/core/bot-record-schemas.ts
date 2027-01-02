@@ -234,6 +234,9 @@ export const BotSchema = lazyZodSchema(() =>
     // A malformed value reads as unset rather than losing the whole bot.
     launch: BotLaunchSchema.optional().catch(undefined),
     launchRevision: z.number().int().nonnegative().optional().catch(undefined),
+    /** Its new Claude chats use the work account of project separation; absent follows its folder. */
+    // An unreadable choice stays on work, so it can't fall back to the personal account.
+    claudeAccount: z.literal('work').optional().catch('work'),
     notifications: BotNotificationsSchema,
     members: z.array(BotMemberSchema),
     shares: BotSharesSchema.optional().catch(undefined), // Orca accounts and invites; members: Slack/GitHub/Linear-only

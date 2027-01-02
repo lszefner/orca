@@ -96,6 +96,7 @@ const select = (id: string) => {
 
 const startService = () =>
   new ClaudeRuntimeAuthService({
+    getBots: () => [],
     getRepos: () => [],
     getProjectGroups: () => [],
     getFolderWorkspaces: () => [],

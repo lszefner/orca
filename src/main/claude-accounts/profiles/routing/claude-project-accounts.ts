@@ -15,6 +15,7 @@ import type {
   AgentSessionRecord
 } from '../../../../shared/agent-session/lifecycle/agent-session-record'
 import { isRepoOnCatalogHost } from '../../../../shared/execution-host/execution-host'
+import { botOfHomeWorkspace } from '../../../../shared/bots/workspaces/bot-homes'
 import { isPathInsideOrEqual } from '../../../../shared/file-access/cross-platform-path'
 import { resolveQualifiedFolderWorkspaceResult } from '../../../../shared/folder-workspaces/folder-workspace-execution-host'
 import { lazyZodSchema } from '../../../../shared/schema/lazy-zod-schema'
@@ -28,7 +29,7 @@ import type { ClaudeProfileRouter } from './claude-profile-router'
 
 export type ClaudeProjectAccountStore = Pick<
   Store,
-  'getSettings' | 'getRepos' | 'getFolderWorkspaces' | 'getProjectGroups'
+  'getBots' | 'getSettings' | 'getRepos' | 'getFolderWorkspaces' | 'getProjectGroups'
 >
 
 const role = lazyZodSchema(() =>
@@ -144,6 +145,11 @@ export class ClaudeProjectAccounts {
     throw new Error('Orca could not identify the registered project for this Claude account.')
   }
 
+  private botUsesWork(workspaceId: string): boolean {
+    const home = physicalWorkspaceOf(workspaceId)
+    return botOfHomeWorkspace(this.store.getBots(), home)?.claudeAccount === 'work'
+  }
+
   async configured(): Promise<boolean> {
     return (await this.readPolicy().catch(() => true)) !== null
   }
@@ -233,7 +239,18 @@ export class ClaudeProjectAccounts {
     ) {
       throw new Error('Orca could not match this chat’s Claude account receipt.')
     }
+    const usesWork = this.botUsesWork(location.workspaceId)
     if (!config) {
+      if (
+        usesWork &&
+        this.store.getSettings().claudeProjectSeparationEnabled !== false &&
+        !prior?.providerHandleChain.length &&
+        !previous
+      ) {
+        throw new Error(
+          'This bot always uses the work Claude account, but claude-project-accounts.json is missing.'
+        )
+      }
       return undefined
     }
     if (prior?.providerHandleChain.length || previous) {
@@ -254,7 +271,8 @@ export class ClaudeProjectAccounts {
     if (!(await stat(root).catch(() => null))?.isDirectory()) {
       throw new Error('Choose a directory as the Claude project account root.')
     }
-    const choice = path && isPathInsideOrEqual(root, path) ? config.work : config.personal
+    const choice =
+      usesWork || (path && isPathInsideOrEqual(root, path)) ? config.work : config.personal
     const projectIdentity = claudeProjectIdentity(choice.email, choice.orgId)
     if (choice.source === 'system') {
       return {

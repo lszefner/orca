@@ -133,6 +133,21 @@ describe("a bot's Permissions pick applies to its existing Home chat", () => {
       ).rejects.toThrow('Only your owner changes')
       expect(saved.permissionMode).toBeUndefined()
       expect(mode()).toBe('auto')
+
+      const pickWork = { botId: 'bot-1', updates: { claudeAccount: 'work' as const } }
+      const desktop: RpcContext = { ...owner, caller: { kind: 'desktop' } }
+      for (const refused of [
+        owner,
+        { ...owner, caller: { kind: 'local-cli' as const } },
+        { ...desktop, callerScope: teammate.callerScope }
+      ]) {
+        await expect(updateBot(pickWork, refused)).rejects.toThrow('Only your owner changes')
+      }
+      expect(saved.claudeAccount).toBeUndefined()
+      await updateBot(pickWork, desktop)
+      expect(saved.claudeAccount).toBe('work')
+      await updateBot({ botId: 'bot-1', updates: { claudeAccount: null } }, desktop)
+      expect(saved.claudeAccount).toBeUndefined()
     } finally {
       vi.restoreAllMocks()
       setStructuredAgentSessionHost(null)

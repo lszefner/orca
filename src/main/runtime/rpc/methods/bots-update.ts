@@ -6,7 +6,7 @@ import { ownerOnly } from './bots/access/caller-gates'
 import { withoutOlderAppPeople } from './bots/connectors/older-app-disconnect'
 import { prepareBotAgentSetupUpdate } from '../../../bots/settings/bot-agent-setup-validation'
 import { createBotUpdateSwitchTracker } from '../../../telemetry/bot-outcomes'
-import { isAgentRpcCaller } from '../callers/rpc-caller-identity'
+import { isAgentRpcCaller, isPersonRpcCaller } from '../callers/rpc-caller-identity'
 import { changedBotAnswer } from '../../../bots/team-share/bot-share-scoped-view'
 import { dropUnreadBotRequests } from './orchestration/messaging/bot-request-outcome'
 import { releaseHeldBotMail } from '../../../bots/chats/bot-paused-mail'
@@ -39,6 +39,9 @@ export async function updateBot(params: BotUpdateParams, context: RpcContext) {
     if (isTeammate) {
       throw new InvalidArgumentError(refusal)
     }
+  }
+  if (u.claudeAccount !== undefined && (isTeammate || !isPersonRpcCaller(context))) {
+    throw new InvalidArgumentError('Only your owner changes your Claude account, in Orca.')
   }
   if (u.codeWork !== undefined || u.questions !== undefined) {
     await ownersRequestOnly(context, BOT_WORK_CHOICES_REFUSAL, {
